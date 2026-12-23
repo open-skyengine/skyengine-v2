@@ -1149,57 +1149,6 @@ impl ExtRuntime {
         self.draw_platform_bitmap(&pixels, 0, 0, width as usize, height as usize, services)
     }
 
-    pub(super) fn read_platform_draw_pixels(
-        &self,
-        source: GuestAddr,
-        x: i32,
-        y: i32,
-        width: usize,
-        height: usize,
-    ) -> Result<Vec<u8>> {
-        let byte_len = width
-            .checked_mul(height)
-            .and_then(|pixels| pixels.checked_mul(2))
-            .ok_or_else(|| Error::Abi("mr_drawBitmap dimensions overflow".into()))?;
-        if byte_len > self.heap_len {
-            return Err(Error::Abi(format!(
-                "mr_drawBitmap source is {byte_len} bytes"
-            )));
-        }
-        if source != self.screen_base {
-            return self.memory.read(source, byte_len).map_err(Error::from);
-        }
-
-        let (screen_width, screen_height) = self.screen_dimensions()?;
-        let region_width = i64::try_from(width)
-            .map_err(|_| Error::Abi("mr_drawBitmap width exceeds i64".into()))?;
-        let region_height = i64::try_from(height)
-            .map_err(|_| Error::Abi("mr_drawBitmap height exceeds i64".into()))?;
-        let region_end_x = i64::from(x) + region_width;
-        let region_end_y = i64::from(y) + region_height;
-        if x < 0
-            || y < 0
-            || region_end_x > i64::from(screen_width)
-            || region_end_y > i64::from(screen_height)
-        {
-            return Err(Error::Abi(format!(
-                "mr_drawBitmap screen region ({x}, {y}) {width}x{height} exceeds {screen_width}x{screen_height}"
-            )));
-        }
-
-        let row_byte_len = width
-            .checked_mul(2)
-            .ok_or_else(|| Error::Abi("mr_drawBitmap row size overflow".into()))?;
-        let mut pixels = Vec::with_capacity(byte_len);
-        for row in 0..height {
-            let row = i32::try_from(row)
-                .map_err(|_| Error::Abi("mr_drawBitmap row exceeds i32".into()))?;
-            let row_address = self.screen_address(x, y + row, screen_width)?;
-            pixels.extend(self.memory.read(row_address, row_byte_len)?);
-        }
-        Ok(pixels)
-    }
-
     pub(super) fn read_platform_draw_bitmap_pixels(
         &self,
         source: GuestAddr,
@@ -1237,7 +1186,7 @@ impl ExtRuntime {
             } else if x >= 0 {
                 Some((x, width))
             } else {
-                Some(0).zip(width.checked_sub(x.abs() as usize))
+                Some(0).zip(width.checked_sub(x.unsigned_abs() as usize))
             }
             .map(|(x, width)| (x, width.min((screen_width - x) as usize))),
             if y >= screen_height || height == 0 {
@@ -1245,7 +1194,7 @@ impl ExtRuntime {
             } else if y >= 0 {
                 Some((y, height))
             } else {
-                Some(0).zip(height.checked_sub(y.abs() as usize))
+                Some(0).zip(height.checked_sub(y.unsigned_abs() as usize))
             }
             .map(|(y, height)| (y, height.min((screen_height - y) as usize))),
         ) else {

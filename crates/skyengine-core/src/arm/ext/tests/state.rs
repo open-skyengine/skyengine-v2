@@ -5332,17 +5332,25 @@ fn platform_draw_reads_screen_updates_with_the_screen_stride() {
             .unwrap();
     }
 
-    let pixels = runtime
-        .read_platform_draw_pixels(SCREEN_BASE, 1, 1, 2, 2)
-        .unwrap();
-    let colors = pixels
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pixel| u16::from_le_bytes([pixel[0], pixel[1]]))
-        .collect::<Vec<_>>();
+    let read_region = |x, y, width, height| {
+        let bitmap = runtime
+            .read_platform_draw_bitmap_pixels(SCREEN_BASE, x, y, width, height)
+            .unwrap();
+        let colors = bitmap
+            .pixels
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pixel| u16::from_le_bytes(*pixel))
+            .collect::<Vec<_>>();
+        ((bitmap.x, bitmap.y, bitmap.width, bitmap.height), colors)
+    };
 
-    assert_eq!(colors, vec![6, 7, 10, 11]);
+    assert_eq!(read_region(1, 1, 2, 2), ((1, 1, 2, 2), vec![6, 7, 10, 11]));
+    // Regions crossing the screen edges are clipped to their visible part.
+    assert_eq!(read_region(-1, -1, 3, 2), ((0, 0, 2, 1), vec![1, 2]));
+    assert_eq!(read_region(3, 1, 4, 4), ((3, 1, 1, 2), vec![8, 12]));
+    assert_eq!(read_region(4, 0, 2, 2), ((0, 0, 0, 0), vec![]));
 }
 
 #[test]
