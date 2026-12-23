@@ -2453,6 +2453,50 @@ fn unavailable_platform_extension_clears_its_output_fields() {
 }
 
 #[test]
+fn platform_menu_data_query_reports_no_provider() {
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let output = runtime.allocate(4, 4).unwrap();
+    let output_len = runtime.allocate(4, 4).unwrap();
+    let release = runtime.allocate(4, 4).unwrap();
+    let stack = runtime.allocate(8, 4).unwrap();
+    runtime.memory.write_u32(output, 0xaaaa_aaaa).unwrap();
+    runtime.memory.write_u32(output_len, 0xbbbb_bbbb).unwrap();
+    runtime.memory.write_u32(release, 0).unwrap();
+    runtime.memory.write_u32(stack, output_len.0).unwrap();
+    runtime
+        .memory
+        .write_u32(stack.checked_add(4).unwrap(), release.0)
+        .unwrap();
+
+    let mut cpu = ArmCpu::new();
+    cpu.set_register(0, 106);
+    cpu.set_register(3, output.0);
+    cpu.set_register(13, stack.0);
+    runtime
+        .dispatch(38, 0, &mut cpu, &mut StubServices)
+        .unwrap();
+
+    assert_eq!(cpu.register(0) as i32, -1);
+    assert_eq!(runtime.memory.read_u32(output).unwrap(), 0);
+    assert_eq!(runtime.memory.read_u32(output_len).unwrap(), 0);
+    assert_eq!(runtime.memory.read_u32(release).unwrap(), 0);
+
+    // Forms carrying an input buffer are not part of the verified subset.
+    cpu.set_register(0, 106);
+    cpu.set_register(1, output.0);
+    cpu.set_register(2, 4);
+    let error = runtime
+        .dispatch(38, 0, &mut cpu, &mut StubServices)
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("unsupported platform slot 38 command 106")
+    );
+}
+
+#[test]
 fn platform_sim_query_returns_a_valid_empty_slot_list() {
     let mut runtime =
         ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();

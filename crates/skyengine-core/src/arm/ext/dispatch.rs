@@ -283,6 +283,12 @@ impl ExtRuntime {
                 }
             },
             38 => match cpu.register(0) {
+                // Optional platform-provided menu data. Callers cache a returned blob
+                // and invoke its release callback; any failure result makes them
+                // continue with their own files, which is the baseline behavior.
+                106 if cpu.register(1) == 0 && cpu.register(2) == 0 => {
+                    self.return_unavailable_platform_extension(cpu)?
+                }
                 // Requests an additional guest-memory arena. Verified capacity
                 // probes carry a signed target-minus-current delta in input_len
                 // even though input is null; positive values remain byte counts.
