@@ -396,7 +396,7 @@ pub(super) fn safe_work_path(work_dir: &std::path::Path, bytes: &[u8]) -> Option
     if path.len() >= 2 && path.as_bytes()[1] == b':' {
         match path.as_bytes()[0].to_ascii_uppercase() {
             b'C' => {}
-            drive @ (b'X' | b'Y' | b'Z') => {
+            drive @ b'X'..=b'Z' => {
                 resolved.push("disk");
                 resolved.push(char::from(drive.to_ascii_lowercase()).to_string());
             }
