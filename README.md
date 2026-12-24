@@ -68,13 +68,15 @@ Release 只发布动态库，不包含 `skyengine` 命令行程序；命令行�
 | `skyengine.h`、`LICENSE` | C ABI 头文件和 MIT 许可证 |
 
 宿主可以读取 `engine.json` 检查并下载新内核。`versionCode` 随每次构建递增，用于比较新旧；
-`assets` 以平台名为键，给出附件文件名、字节数和 SHA-256：
+`apiVersion` 是 `skyengine.h` 中的 `SKYENGINE_API_VERSION`，C ABI 出现不兼容改动时递增，
+宿主只应加载与自身一致的版本；`assets` 以平台名为键，给出附件文件名、字节数和 SHA-256：
 
 ```json
 {
   "tag": "continuous",
   "version": "continuous-0fcf598",
   "versionCode": 42,
+  "apiVersion": 1,
   "commit": "0fcf5988500d2b86e295448a6566bf4628306106",
   "assets": {
     "android-arm64-v8a": {

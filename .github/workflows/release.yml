@@ -221,6 +221,7 @@ jobs:
             version="continuous-${GITHUB_SHA:0:7}"
           fi
 
+          api_version="$(awk '$2 == "SKYENGINE_API_VERSION" { print $3 }' include/skyengine.h)"
           assets='{}'
           for platform in android-arm64-v8a android-armeabi-v7a android-x86_64 linux-x86_64 windows-x86_64; do
             file="$(find dist -type f -name "*skyengine-${platform}.*")"
@@ -236,9 +237,10 @@ jobs:
             --arg tag "${tag}" \
             --arg version "${version}" \
             --argjson versionCode "${GITHUB_RUN_NUMBER}" \
+            --argjson apiVersion "${api_version}" \
             --arg commit "${GITHUB_SHA}" \
             --argjson assets "${assets}" \
-            '{tag: $tag, version: $version, versionCode: $versionCode, commit: $commit, assets: $assets}' \
+            '{tag: $tag, version: $version, versionCode: $versionCode, apiVersion: $apiVersion, commit: $commit, assets: $assets}' \
             > engine.json
           cat engine.json
           cp include/skyengine.h LICENSE dist/

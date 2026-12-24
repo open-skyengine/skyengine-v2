@@ -9,6 +9,9 @@
 #define SKYENGINE_EXPORT __attribute__((visibility("default")))
 #endif
 
+/* Incremented when a change breaks hosts built against an earlier header. */
+#define SKYENGINE_API_VERSION 1
+
 #ifdef __cplusplus
 extern "C" {
 #endif
