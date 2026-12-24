@@ -62,7 +62,7 @@ Release 只发布动态库，不包含 `skyengine` 命令行程序；命令行�
 | `libskyengine-android-arm64-v8a.so` | Android arm64-v8a（API 21 及以上） |
 | `libskyengine-android-armeabi-v7a.so` | Android armeabi-v7a（API 21 及以上） |
 | `libskyengine-android-x86_64.so` | Android x86_64（API 21 及以上，用于模拟器和 x86 设备） |
-| `libskyengine-linux-x86_64.so` | Linux x86_64 |
+| `libskyengine-linux-x86_64.so` | Linux x86_64（glibc 2.28 及以上） |
 | `skyengine-windows-x86_64.dll` | Windows x86_64 |
 | `engine.json` | 更新清单 |
 | `skyengine.h`、`LICENSE` | C ABI 头文件和 MIT 许可证 |

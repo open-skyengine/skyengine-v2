@@ -101,8 +101,11 @@ jobs:
             target: x86_64-linux-android
             linker: x86_64-linux-android21-clang
             library: libskyengine.so
+          # Build against an old glibc so the library also loads on older distributions.
           - platform: linux-x86_64
             os: ubuntu-latest
+            container: quay.io/pypa/manylinux_2_28_x86_64
+            max_glibc: "2.28"
             target: x86_64-unknown-linux-gnu
             library: libskyengine.so
           - platform: windows-x86_64
@@ -110,6 +113,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             library: skyengine.dll
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -119,6 +123,13 @@ jobs:
       - name: Install Rust toolchain
         shell: bash
         run: |
+          set -euo pipefail
+          if ! command -v rustup > /dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+              sh -s -- -y --profile minimal --default-toolchain none
+            export PATH="${HOME}/.cargo/bin:${PATH}"
+            echo "${HOME}/.cargo/bin" >> "${GITHUB_PATH}"
+          fi
           rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
           rustup default stable
 
@@ -129,9 +140,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ matrix.target }}-cargo-release-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: ${{ matrix.target }}${{ matrix.max_glibc }}-cargo-release-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            ${{ matrix.target }}-cargo-release-${{ hashFiles('Cargo.lock') }}-
+            ${{ matrix.target }}${{ matrix.max_glibc }}-cargo-release-${{ hashFiles('Cargo.lock') }}-
 
       - name: Configure Android linker
         if: startsWith(matrix.platform, 'android-')
@@ -148,6 +159,17 @@ jobs:
       - name: Build release library
         shell: bash
         run: cargo build --release --locked --package skyengine-ffi --target ${{ matrix.target }}
+
+      - name: Check required glibc version
+        if: matrix.max_glibc
+        shell: bash
+        run: |
+          set -euo pipefail
+          required="$(objdump -T "target/${{ matrix.target }}/release/${{ matrix.library }}" |
+            grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -n 1)"
+          echo "Highest required symbol version: ${required}"
+          highest="$(printf '%s\n' "${required}" "GLIBC_${{ matrix.max_glibc }}" | sort -V | tail -n 1)"
+          test "${highest}" = "GLIBC_${{ matrix.max_glibc }}"
 
       - name: Prepare release library
         shell: bash
