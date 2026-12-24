@@ -49,14 +49,45 @@ CPU 或内存错误时应使用 `skyengine_arm::Error`。运行时对外仍返�
 
 ## 发布
 
-GitHub Actions 会在每次分支推送后执行检查，并构建 Linux x86_64 和 Windows x86_64
-软件包。只有以下引用会触发发布：
+GitHub Actions 会在每次分支推送后执行检查，并构建 Android（arm64-v8a、armeabi-v7a、
+x86_64）、Linux x86_64 和 Windows x86_64 的 C ABI 动态库。只有以下引用会触发发布：
 
 - 每次推送到 `main` 都会更新 `continuous` 预发布版本及可移动的 `continuous` 标签。
 - 每个推送的 `v*` 标签（例如 `v0.1.0`）都会创建一个非预发布的版本化 GitHub Release。
 
-各平台软件包包含 `skyengine` 命令行程序、C ABI 动态库、公共头文件、README、MIT
-许可证和 `VERSION` 文件。Release 还会包含两个压缩包的 `SHA256SUMS`。
+Release 只发布动态库，不包含 `skyengine` 命令行程序；命令行程序需要从源码构建。附件如下：
+
+| 文件 | 说明 |
+| --- | --- |
+| `libskyengine-android-arm64-v8a.so` | Android arm64-v8a（API 21 及以上） |
+| `libskyengine-android-armeabi-v7a.so` | Android armeabi-v7a（API 21 及以上） |
+| `libskyengine-android-x86_64.so` | Android x86_64（API 21 及以上，用于模拟器和 x86 设备） |
+| `libskyengine-linux-x86_64.so` | Linux x86_64 |
+| `skyengine-windows-x86_64.dll` | Windows x86_64 |
+| `engine.json` | 更新清单 |
+| `skyengine.h`、`LICENSE` | C ABI 头文件和 MIT 许可证 |
+
+宿主可以读取 `engine.json` 检查并下载新内核。`versionCode` 随每次构建递增，用于比较新旧；
+`assets` 以平台名为键，给出附件文件名、字节数和 SHA-256：
+
+```json
+{
+  "tag": "continuous",
+  "version": "continuous-0fcf598",
+  "versionCode": 42,
+  "commit": "0fcf5988500d2b86e295448a6566bf4628306106",
+  "assets": {
+    "android-arm64-v8a": {
+      "name": "libskyengine-android-arm64-v8a.so",
+      "size": 2857936,
+      "sha256": "..."
+    }
+  }
+}
+```
+
+`continuous` 的附件会原地更新，更新期间清单与动态库可能短暂不一致，下载后必须校验大小和
+SHA-256，不匹配时稍后重试。
 
 ## Flutter 与 C ABI
 

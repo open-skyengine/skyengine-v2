@@ -86,12 +86,29 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - platform: android-arm64-v8a
+            os: ubuntu-latest
+            target: aarch64-linux-android
+            linker: aarch64-linux-android21-clang
+            library: libskyengine.so
+          - platform: android-armeabi-v7a
+            os: ubuntu-latest
+            target: armv7-linux-androideabi
+            linker: armv7a-linux-androideabi21-clang
+            library: libskyengine.so
+          - platform: android-x86_64
+            os: ubuntu-latest
+            target: x86_64-linux-android
+            linker: x86_64-linux-android21-clang
+            library: libskyengine.so
           - platform: linux-x86_64
             os: ubuntu-latest
-            archive: skyengine-linux-x86_64.tar.gz
+            target: x86_64-unknown-linux-gnu
+            library: libskyengine.so
           - platform: windows-x86_64
             os: windows-latest
-            archive: skyengine-windows-x86_64.zip
+            target: x86_64-pc-windows-msvc
+            library: skyengine.dll
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out source
@@ -102,7 +119,7 @@ jobs:
       - name: Install Rust toolchain
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
           rustup default stable
 
       - name: Cache Cargo
@@ -112,70 +129,40 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-release-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: ${{ matrix.target }}-cargo-release-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-cargo-release-${{ hashFiles('Cargo.lock') }}-
+            ${{ matrix.target }}-cargo-release-${{ hashFiles('Cargo.lock') }}-
 
-      - name: Build release executables
-        shell: bash
-        env:
-          # Bundled SDL2 declares CMake 3.0 compatibility, which CMake 4 removed.
-          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
-        run: >-
-          cargo build --release --locked --workspace --exclude skyengine-ffi
-          --features sdl2/bundled,sdl2/static-link
-
-      # The executable and FFI library are both named skyengine. Build them
-      # separately so their Windows PDB and top-level outputs cannot collide.
-      - name: Build release library
-        shell: bash
-        run: cargo build --release --locked --package skyengine-ffi
-
-      - name: Package Linux release
-        if: runner.os == 'Linux'
+      - name: Configure Android linker
+        if: startsWith(matrix.platform, 'android-')
         shell: bash
         run: |
           set -euo pipefail
-          package="skyengine-linux-x86_64"
-          mkdir -p "dist/${package}"
-          install -m 755 target/release/skyengine "dist/${package}/skyengine"
-          install -m 755 target/release/libskyengine.so "dist/${package}/libskyengine.so"
-          install -m 644 include/skyengine.h "dist/${package}/skyengine.h"
-          install -m 644 README.md "dist/${package}/README.md"
-          install -m 644 LICENSE "dist/${package}/LICENSE"
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            version="${GITHUB_REF_NAME}"
-          else
-            version="continuous-${GITHUB_SHA:0:7}"
-          fi
-          printf '%s\n' "${version}" > "dist/${package}/VERSION"
-          tar -C dist -czf "dist/${package}.tar.gz" "${package}"
+          linker="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/${{ matrix.linker }}"
+          test -x "${linker}"
+          target="$(tr 'a-z-' 'A-Z_' <<< "${{ matrix.target }}")"
+          echo "CARGO_TARGET_${target}_LINKER=${linker}" >> "${GITHUB_ENV}"
+          # Android 15 devices may use 16 KiB pages, which NDK r27 does not align for by default.
+          echo "RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384" >> "${GITHUB_ENV}"
 
-      - name: Package Windows release
-        if: runner.os == 'Windows'
-        shell: pwsh
+      - name: Build release library
+        shell: bash
+        run: cargo build --release --locked --package skyengine-ffi --target ${{ matrix.target }}
+
+      - name: Prepare release library
+        shell: bash
         run: |
-          $ErrorActionPreference = "Stop"
-          $package = "skyengine-windows-x86_64"
-          New-Item -ItemType Directory -Force "dist/$package" | Out-Null
-          Copy-Item "target/release/skyengine.exe" "dist/$package/skyengine.exe"
-          Copy-Item "target/release/skyengine.dll" "dist/$package/skyengine.dll"
-          Copy-Item "include/skyengine.h" "dist/$package/skyengine.h"
-          Copy-Item "README.md" "dist/$package/README.md"
-          Copy-Item "LICENSE" "dist/$package/LICENSE"
-          if ($env:GITHUB_REF.StartsWith("refs/tags/")) {
-            $version = $env:GITHUB_REF_NAME
-          } else {
-            $version = "continuous-$($env:GITHUB_SHA.Substring(0, 7))"
-          }
-          Set-Content -Path "dist/$package/VERSION" -Value $version
-          Compress-Archive -Path "dist/$package" -DestinationPath "dist/$package.zip"
+          set -euo pipefail
+          library="${{ matrix.library }}"
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/${library}" \
+            "dist/${library%.*}-${{ matrix.platform }}.${library##*.}"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}
-          path: dist/${{ matrix.archive }}
+          path: dist/*
           if-no-files-found: error
           retention-days: 7
 
@@ -189,17 +176,50 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
-      - name: Generate checksums
+      - name: Generate engine manifest
         shell: bash
         run: |
-          cd dist
-          sha256sum skyengine-* > SHA256SUMS
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag="${GITHUB_REF_NAME}"
+            version="${GITHUB_REF_NAME}"
+          else
+            tag="continuous"
+            version="continuous-${GITHUB_SHA:0:7}"
+          fi
+
+          assets='{}'
+          for platform in android-arm64-v8a android-armeabi-v7a android-x86_64 linux-x86_64 windows-x86_64; do
+            file="$(find dist -type f -name "*skyengine-${platform}.*")"
+            test -s "${file}"
+            assets="$(jq \
+              --arg platform "${platform}" \
+              --arg name "$(basename "${file}")" \
+              --argjson size "$(stat --format=%s "${file}")" \
+              --arg sha256 "$(sha256sum "${file}" | cut -d ' ' -f 1)" \
+              '.[$platform] = {name: $name, size: $size, sha256: $sha256}' <<< "${assets}")"
+          done
+          jq --null-input \
+            --arg tag "${tag}" \
+            --arg version "${version}" \
+            --argjson versionCode "${GITHUB_RUN_NUMBER}" \
+            --arg commit "${GITHUB_SHA}" \
+            --argjson assets "${assets}" \
+            '{tag: $tag, version: $version, versionCode: $versionCode, commit: $commit, assets: $assets}' \
+            > engine.json
+          cat engine.json
+          cp include/skyengine.h LICENSE dist/
 
       - name: Publish continuous release
         if: github.ref == 'refs/heads/main'
@@ -236,8 +256,24 @@ jobs:
             gh release upload continuous dist/* \
               --repo "${GITHUB_REPOSITORY}" \
               --clobber
+            # Upload the manifest last so it never describes libraries that are not there yet.
+            gh release upload continuous engine.json \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
+            # Remove assets that this build no longer produces.
+            gh release view continuous \
+              --repo "${GITHUB_REPOSITORY}" \
+              --json assets \
+              --jq '.assets[].name' |
+              while read -r asset; do
+                if [[ "${asset}" != engine.json && ! -e "dist/${asset}" ]]; then
+                  gh release delete-asset continuous "${asset}" \
+                    --repo "${GITHUB_REPOSITORY}" \
+                    --yes
+                fi
+              done
           else
-            gh release create continuous dist/* \
+            gh release create continuous dist/* engine.json \
               --repo "${GITHUB_REPOSITORY}" \
               --verify-tag \
               --title "Continuous build" \
@@ -253,7 +289,7 @@ jobs:
           tag="${GITHUB_REF_NAME}"
 
           if gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
-            gh release upload "${tag}" dist/* \
+            gh release upload "${tag}" dist/* engine.json \
               --repo "${GITHUB_REPOSITORY}" \
               --clobber
             gh release edit "${tag}" \
@@ -261,7 +297,7 @@ jobs:
               --draft=false \
               --prerelease=false
           else
-            gh release create "${tag}" dist/* \
+            gh release create "${tag}" dist/* engine.json \
               --repo "${GITHUB_REPOSITORY}" \
               --verify-tag \
               --title "${tag}" \
