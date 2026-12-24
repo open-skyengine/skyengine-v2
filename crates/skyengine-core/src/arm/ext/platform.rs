@@ -363,10 +363,10 @@ impl ExtRuntime {
         let input = self.memory.read(GuestAddr(cpu.register(1)), input_len)?;
         let supported_drive = matches!(
             input.as_slice(),
-            [b'C' | b'X' | b'Y' | b'Z']
-                | [b'C' | b'X' | b'Y' | b'Z', 0]
-                | [b'C' | b'X' | b'Y' | b'Z', b':']
-                | [b'C' | b'X' | b'Y' | b'Z', b':', 0]
+            [b'B' | b'C' | b'X' | b'Y' | b'Z']
+                | [b'B' | b'C' | b'X' | b'Y' | b'Z', 0]
+                | [b'B' | b'C' | b'X' | b'Y' | b'Z', b':']
+                | [b'B' | b'C' | b'X' | b'Y' | b'Z', b':', 0]
         );
         if !supported_drive {
             cpu.set_register(0, u32::MAX);

@@ -25,6 +25,17 @@ function isDialog(screen: PpmImage): boolean {
   return screen.uniqueColorCount() === 2 && screen.pixel(0, 294).toString() === "0,252,0";
 }
 
+/** 信息页中一个 8 像素宽字符的点阵；文字为黄色，背景为蓝色。 */
+function glyph(screen: PpmImage, x: number, y: number): string {
+  let bits = "";
+  for (let row = 0; row < 12; row++) {
+    for (let column = 0; column < 8; column++) {
+      bits += screen.pixel(x + column, y + row)[2] < 60 ? "1" : "0";
+    }
+  }
+  return bits;
+}
+
 async function exists(file: string): Promise<boolean> {
   return access(file).then(() => true, () => false);
 }
@@ -203,16 +214,23 @@ describe("冒泡MRP列表 v2060", () => {
     await stopWithoutFault(list);
   });
 
-  it("手机信息页可以打开和关闭", async () => {
+  it("手机信息页显示存储空间，可以打开和关闭", async () => {
     ws = await SkyEngineWorkspace.create();
     const list = await startToList();
 
     await list.key("9", { holdMs: 80, waitForDraw: false });
-    await list.waitForPixel(200, 262, [128, 128, 248], {
+    const info = await list.waitForPixel(200, 262, [128, 128, 248], {
       name: "phone-info",
       timeoutMs: 5_000,
       intervalMs: 100,
     });
+    // 手机存储和存储卡都显示“128M/256M”；查询失败时是“0err/0err”，两个 r 相同
+    for (const [x, y] of [[95, 225], [83, 238]]) {
+      const text = Array.from({ length: 9 }, (_, index) => glyph(info, x + index * 8, y));
+      expect(text[3]).toBe(text[8]);
+      expect(text[1]).toBe(text[5]);
+      expect(text[2]).not.toBe(text[3]);
+    }
     await list.delay(300);
     await list.key("ENTER", { holdMs: 80, waitForDraw: false });
     await list.waitForScreen((screen) => isListWithSelectedRow(screen, 0), {

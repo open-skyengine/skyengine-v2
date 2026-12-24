@@ -2288,6 +2288,7 @@ fn platform_storage_info_reports_sufficient_available_space() {
     cpu.set_register(13, stack.0);
 
     for selector in [
+        &b"B"[..],
         &b"C"[..],
         &b"C\0"[..],
         &b"C:"[..],
@@ -2315,15 +2316,7 @@ fn platform_storage_info_reports_sufficient_available_space() {
         })
         .collect::<Vec<_>>();
     assert_eq!(runtime.memory.read_u32(output_len).unwrap(), 16);
-    assert_eq!(
-        geometry,
-        [
-            PLATFORM_STORAGE_TOTAL_BLOCKS,
-            PLATFORM_STORAGE_BLOCK_SIZE,
-            PLATFORM_STORAGE_BLOCK_SIZE,
-            PLATFORM_STORAGE_AVAILABLE_BLOCKS,
-        ]
-    );
+    assert_eq!(geometry, [256, 1024 * 1024, 128, 1024 * 1024]);
     let total_bytes = u64::from(geometry[0]) * u64::from(geometry[1]);
     let available_bytes = u64::from(geometry[2]) * u64::from(geometry[3]);
     assert_eq!(total_bytes, 256 * 1024 * 1024);
