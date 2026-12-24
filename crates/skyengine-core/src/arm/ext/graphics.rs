@@ -316,23 +316,6 @@ impl ExtRuntime {
             .position(|active| *active == ui);
         let was_top =
             position.is_some_and(|position| position + 1 == self.active_platform_ui.len());
-        let modal_parent_screen = (position.is_none() && menu.modal_detached)
-            .then(|| {
-                self.active_platform_ui
-                    .iter()
-                    .all(|ui| matches!(ui, ActivePlatformUi::Menu(_)))
-            })
-            .filter(|all_menus| *all_menus)
-            .and_then(|_| {
-                self.active_platform_ui.iter().find_map(|ui| {
-                    let ActivePlatformUi::Menu(handle) = ui else {
-                        return None;
-                    };
-                    self.menus
-                        .get(handle)
-                        .and_then(|menu| menu.previous_screen.clone())
-                })
-            });
         if let Some(position) = position {
             self.active_platform_ui.remove(position);
         }
@@ -342,19 +325,7 @@ impl ExtRuntime {
         {
             self.platform_pointer_capture = None;
         }
-        if let Some(previous_screen) = modal_parent_screen {
-            self.pending_platform_menu_returns = self
-                .pending_platform_menu_returns
-                .checked_add(self.active_platform_ui.len())
-                .filter(|count| *count <= MAX_PENDING_PLATFORM_MENU_RETURNS)
-                .ok_or_else(|| {
-                    Error::ResourceLimit("too many pending platform menu returns".into())
-                })?;
-            self.active_platform_ui.clear();
-            self.platform_pointer_capture = None;
-            self.memory.write(self.screen_base, &previous_screen)?;
-            self.present_screen(services)?;
-        } else if was_top && let Some(previous_screen) = menu.previous_screen {
+        if was_top && let Some(previous_screen) = menu.previous_screen {
             self.memory.write(self.screen_base, &previous_screen)?;
             self.present_screen(services)?;
         }
@@ -683,7 +654,6 @@ impl ExtRuntime {
             handle,
             PlatformDialog {
                 previous_screen,
-                style,
                 dialog_screen,
             },
         );

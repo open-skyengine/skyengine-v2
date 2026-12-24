@@ -2717,7 +2717,6 @@ fn platform_menu_create_captures_title_items_and_uses_shared_ui_handles() {
         1,
         PlatformDialog {
             previous_screen: Vec::new(),
-            style: 0,
             dialog_screen: Vec::new(),
         },
     );
@@ -3169,7 +3168,7 @@ fn platform_menu_release_restores_nested_screens_and_invalidates_the_handle() {
 }
 
 #[test]
-fn releasing_a_modal_detached_menu_unwinds_the_parent_menu_stack() {
+fn releasing_a_modal_detached_menu_keeps_its_parent_refreshable() {
     let mut runtime =
         ExtRuntime::new(240, 320, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
     let parent = runtime
@@ -3224,9 +3223,18 @@ fn releasing_a_modal_detached_menu_unwinds_the_parent_menu_stack() {
     cpu.set_register(0, child);
     runtime.dispatch(67, 0, &mut cpu, &mut services).unwrap();
     assert_eq!(cpu.register(0), 0);
-    assert!(runtime.active_platform_ui.is_empty());
-    assert_eq!(runtime.pending_platform_menu_returns, 1);
-    assert_eq!(runtime.memory.read_u16(SCREEN_BASE).unwrap(), 0);
+    assert_eq!(runtime.active_platform_ui, [ActivePlatformUi::Menu(parent)]);
+
+    cpu.set_register(0, parent);
+    runtime.dispatch(68, 0, &mut cpu, &mut services).unwrap();
+    assert_eq!(cpu.register(0), 0);
+    assert_eq!(
+        runtime
+            .memory
+            .read(SCREEN_BASE, parent_screen.len())
+            .unwrap(),
+        parent_screen
+    );
 }
 
 #[test]
@@ -3280,7 +3288,6 @@ fn refreshing_a_modal_detached_menu_reattaches_it_above_its_parent() {
 
     assert!(runtime.release_platform_menu(child, &mut services).unwrap());
     assert_eq!(runtime.active_platform_ui, [ActivePlatformUi::Menu(parent)]);
-    assert_eq!(runtime.pending_platform_menu_returns, 0);
 }
 
 #[test]
@@ -3587,7 +3594,6 @@ fn platform_dialog_routes_and_fully_consumes_a_cancel_key() {
         1,
         PlatformDialog {
             previous_screen: Vec::new(),
-            style: 0,
             dialog_screen: Vec::new(),
         },
     );
@@ -3596,7 +3602,7 @@ fn platform_dialog_routes_and_fully_consumes_a_cancel_key() {
 
     assert_eq!(
         runtime.route_key_event(17, true, &mut services).unwrap(),
-        Some((6, 1, 0))
+        Some((6, 0, 0))
     );
     assert_eq!(
         runtime.route_key_event(17, false, &mut services).unwrap(),
@@ -3604,7 +3610,7 @@ fn platform_dialog_routes_and_fully_consumes_a_cancel_key() {
     );
     assert_eq!(
         runtime.route_key_event(18, true, &mut services).unwrap(),
-        Some((6, 0, 0))
+        Some((6, 1, 0))
     );
     assert_eq!(
         runtime.route_key_event(18, false, &mut services).unwrap(),
@@ -3618,7 +3624,7 @@ fn platform_dialog_routes_and_fully_consumes_a_cancel_key() {
         runtime
             .route_pointer_event(120, 266, false, &mut services)
             .unwrap(),
-        Some((6, 1, 0))
+        Some((6, 0, 0))
     );
     runtime
         .route_pointer_event(220, 306, true, &mut services)
@@ -3627,7 +3633,7 @@ fn platform_dialog_routes_and_fully_consumes_a_cancel_key() {
         runtime
             .route_pointer_event(220, 306, false, &mut services)
             .unwrap(),
-        Some((6, 0, 0))
+        Some((6, 1, 0))
     );
 
     runtime.dialogs.clear();

@@ -79,6 +79,7 @@ describe("white", () => {
         timeout: 30_000,
         interval: 1_000
     });
+    const parentMenu = await engine.screen("setting-parent");
     const childMenuFirstDraw = await engine.drawCount();
     await engine.key('ENTER', 1_000);
     await expectNoMainMenuTransition(engine, childMenuFirstDraw, "setting-child-transition");
@@ -105,20 +106,29 @@ describe("white", () => {
         timeout: 30_000,
         interval: 1_000
     });
-    const restoredChildMenuFirstDraw = await engine.drawCount();
+    // 确定后 white 会同时关闭提示和子菜单，回到“游戏设置”菜单。
+    const restoredParentMenuFirstDraw = await engine.drawCount();
     await engine.key('LEFT_SOFT', 1_000);
-    await expectNoMainMenuTransition(engine, restoredChildMenuFirstDraw, "setting-child-restored-transition");
-    // 成功提示关闭后，white 会 refresh 仍在事件栈中的“游戏难度”菜单。
+    await expectNoMainMenuTransition(engine, restoredParentMenuFirstDraw, "setting-parent-restored-transition");
     await vi.waitFor(async () => {
-        const screen = await engine!.screen("setting-child-restored")
+        const screen = await engine!.screen("setting-parent-restored")
+        expect(screen.diffPixelCount(parentMenu)).toBe(0);
+    }, {
+        timeout: 30_000,
+        interval: 1_000
+    });
+
+    // 再次进入子菜单，改选另一项并保存；回归“设置成功”确认后无法进行第二次设置。
+    await engine.key('ENTER', 1_000);
+    await vi.waitFor(async () => {
+        const screen = await engine!.screen("setting-2")
+        expect(screen.diffPixelCount(parentMenu)).toBeGreaterThan(0);
         expect(screen.pixel(144, 50)).toEqual([0, 0, 248]);
         expectMenuSoftkeyLabels(screen);
     }, {
         timeout: 30_000,
         interval: 1_000
     });
-
-    // 改选另一难度并再次保存；回归“设置成功”确认后无法进行第二次设置。
     await engine.key('DOWN', 1_000);
     await vi.waitFor(async () => {
         const screen = await engine!.screen("setting-2-selected")
@@ -141,23 +151,13 @@ describe("white", () => {
     });
     await engine.key('LEFT_SOFT', 1_000);
     await vi.waitFor(async () => {
-        const screen = await engine!.screen("setting-child-restored-2")
-        expect(screen.pixel(144, 74)).toEqual([0, 0, 248]);
-        expectMenuSoftkeyLabels(screen);
+        const screen = await engine!.screen("setting-parent-restored-2")
+        expect(screen.diffPixelCount(parentMenu)).toBe(0);
     }, {
         timeout: 30_000,
         interval: 1_000
     });
 
-    await engine.key('RIGHT_SOFT', 1_000);
-    await vi.waitFor(async () => {
-        const screen = await engine!.screen("setting-parent")
-        expect(screen.pixel(144, 50)).toEqual([0, 0, 248]);
-        expectMenuSoftkeyLabels(screen);
-    }, {
-        timeout: 30_000,
-        interval: 1_000
-    });
     await engine.key('RIGHT_SOFT', 1_000);
     await vi.waitFor(async () => { 
         const screen = await engine!.screen("menu-setting-2")

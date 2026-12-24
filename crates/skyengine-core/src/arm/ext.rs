@@ -175,7 +175,6 @@ const MAX_NATIVE_SOCKETS: usize = 64;
 const MAX_PLATFORM_UI_HANDLES: usize = 64;
 const MAX_PLATFORM_MENU_ITEMS: usize = 1024;
 const MAX_PLATFORM_EDITOR_CODE_UNITS: usize = 4096;
-const MAX_PENDING_PLATFORM_MENU_RETURNS: usize = 1024;
 const MAX_PENDING_SMS_RESULTS: usize = 32;
 const MAX_GUEST_ALLOCATION_VIEWS: usize = 256;
 const NETWORK_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -565,7 +564,6 @@ struct GuestGlyph {
 #[derive(Debug)]
 struct PlatformDialog {
     previous_screen: Vec<u8>,
-    style: u32,
     dialog_screen: Vec<u8>,
 }
 
@@ -768,7 +766,6 @@ pub(crate) struct ExtRuntime {
     native_windows: BTreeMap<u32, u64>,
     active_platform_ui: Vec<ActivePlatformUi>,
     pending_platform_menu_selection: Option<u32>,
-    pending_platform_menu_returns: usize,
     pending_sms_results: VecDeque<PendingSmsResult>,
     next_ui_handle: u32,
     suppressed_ui_key_releases: BTreeSet<i32>,
@@ -1012,7 +1009,6 @@ impl ExtRuntime {
             native_windows: BTreeMap::new(),
             active_platform_ui: Vec::new(),
             pending_platform_menu_selection: None,
-            pending_platform_menu_returns: 0,
             pending_sms_results: VecDeque::new(),
             next_ui_handle: 1,
             suppressed_ui_key_releases: BTreeSet::new(),
@@ -2205,10 +2201,10 @@ impl ExtRuntime {
                 16 | 18 => Ok(Some((5, 0, 0))),
                 _ => Ok(None),
             },
-            ActivePlatformUi::Dialog(handle) => match code {
+            ActivePlatformUi::Dialog(_) => match code {
                 // Left soft key and select accept; right soft key and power cancel.
-                17 | 20 => Ok(Some(self.platform_dialog_event(handle, true))),
-                16 | 18 => Ok(Some(self.platform_dialog_event(handle, false))),
+                17 | 20 => Ok(Some((6, 0, 0))),
+                16 | 18 => Ok(Some((6, 1, 0))),
                 _ => Ok(None),
             },
             ActivePlatformUi::TextViewer(handle) => match code {
@@ -2238,16 +2234,6 @@ impl ExtRuntime {
                 _ => Ok(None),
             },
         }
-    }
-
-    fn platform_dialog_event(&self, handle: u32, accepted: bool) -> (i32, i32, i32) {
-        // Style 1 callers act on result 0 and dismiss the dialog on result 1.
-        // Style 0 keeps the opposite order of its verified callers.
-        let confirms = self
-            .dialogs
-            .get(&handle)
-            .is_some_and(|dialog| dialog.style == 1);
-        (6, i32::from(accepted != confirms), 0)
     }
 
     fn set_legacy_keypad_state(&mut self, code: i32, pressed: bool) -> Result<()> {
@@ -2341,13 +2327,8 @@ impl ExtRuntime {
         Ok(match capture.action {
             PlatformPointerAction::MenuSelect(index) => Some((4, index as i32, 0)),
             PlatformPointerAction::MenuReturn => Some((5, 0, 0)),
-            PlatformPointerAction::DialogAccept | PlatformPointerAction::DialogCancel => {
-                let ActivePlatformUi::Dialog(handle) = capture.ui else {
-                    return Ok(None);
-                };
-                let accepted = capture.action == PlatformPointerAction::DialogAccept;
-                Some(self.platform_dialog_event(handle, accepted))
-            }
+            PlatformPointerAction::DialogAccept => Some((6, 0, 0)),
+            PlatformPointerAction::DialogCancel => Some((6, 1, 0)),
             PlatformPointerAction::TextViewerAccept => Some((6, 0, 0)),
             PlatformPointerAction::TextViewerReturn => Some((6, 1, 0)),
             PlatformPointerAction::None => None,
@@ -2436,14 +2417,7 @@ impl ExtRuntime {
             self.call_helper(completion.helper, 1, &event, services)?;
             return Ok(true);
         }
-        if self.pending_platform_menu_returns == 0 {
-            return Ok(false);
-        }
-        let mut event = [0_u8; 12];
-        event[..4].copy_from_slice(&5_i32.to_le_bytes());
-        self.call_active_helper(1, &event, services)?;
-        self.pending_platform_menu_returns -= 1;
-        Ok(true)
+        Ok(false)
     }
 
     pub fn dispatch_pending_external_action(
