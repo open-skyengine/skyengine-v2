@@ -1227,16 +1227,13 @@ impl ExtRuntime {
                 .ok_or_else(|| Error::Abi("compact RAM wrapper length overflow".into()))?
                 as usize,
         )?;
-        let heap_end = HEAP_BASE.0 + self.heap_len as u32;
         let mut descriptor_matches = Vec::new();
-        for descriptor_len_address in (HEAP_BASE.0 + 4..heap_end).step_by(4) {
-            let recorded_len = self.memory.read_u32(GuestAddr(descriptor_len_address))?;
-            if recorded_len != aligned_len {
-                continue;
-            }
-            let candidate = self
-                .memory
-                .read_u32(GuestAddr(descriptor_len_address - 4))?;
+        for descriptor_len_address in
+            self.memory
+                .find_u32(HEAP_BASE.checked_add(4)?, self.heap_len - 4, aligned_len)?
+        {
+            let descriptor = GuestAddr(descriptor_len_address.0 - 4);
+            let candidate = self.memory.read_u32(descriptor)?;
             if candidate & 3 != 0 {
                 continue;
             }
@@ -1257,7 +1254,7 @@ impl ExtRuntime {
                 module,
             )?;
             if claimable {
-                descriptor_matches.push((GuestAddr(descriptor_len_address - 4), candidate));
+                descriptor_matches.push((descriptor, candidate));
             }
         }
         let mut descriptor_candidates = descriptor_matches

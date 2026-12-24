@@ -12,10 +12,11 @@ describe("gjxwsmn", () => {
     ws = undefined;
   });
 
-  it("启动", async () => {
+  // 加载场景时会连续读取大量内存 MRP，耗时不能随内存增大而明显变长。
+  it.each(["6M", "16M"] as const)("%s 内存下启动", async memory => {
     // 每个用例使用独立的 mythroad 数据副本,避免并发执行时互相覆盖插件/缓存/存档。
     ws = await SkyEngineWorkspace.create();
-    engine = await SkyEngineE2e.start("test/fixtures/gjxwsmn.mrp", { workDir: ws.dir });
+    engine = await SkyEngineE2e.start("test/fixtures/gjxwsmn.mrp", { workDir: ws.dir, memory });
 
     {
       await vi.waitFor(async () => {

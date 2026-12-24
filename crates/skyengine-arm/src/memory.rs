@@ -156,6 +156,39 @@ impl GuestMemory {
         }
     }
 
+    /// Find every word equal to `value` in the range, starting at `address` and
+    /// stepping by four bytes.
+    pub fn find_u32(&self, address: GuestAddr, len: usize, value: u32) -> Result<Vec<GuestAddr>> {
+        let end = u64::from(address.0) + len as u64;
+        let pattern = value.to_le_bytes();
+        let mut matches = Vec::new();
+        let mut cursor = u64::from(address.0);
+        for (index, offset, len) in self.segments(address, len, Permissions::READ)? {
+            let region = &self.regions[index];
+            let segment_start = u64::from(region.base) + offset as u64;
+            // A word that crossed from the previous region may end in this one.
+            let Some(bytes) =
+                region.bytes[offset..offset + len].get((cursor - segment_start) as usize..)
+            else {
+                continue;
+            };
+            let (words, partial_word) = bytes.as_chunks::<4>();
+            for word in words {
+                if *word == pattern {
+                    matches.push(GuestAddr(cursor as u32));
+                }
+                cursor += 4;
+            }
+            if !partial_word.is_empty() && cursor + 4 <= end {
+                if self.read_u32(GuestAddr(cursor as u32))? == value {
+                    matches.push(GuestAddr(cursor as u32));
+                }
+                cursor += 4;
+            }
+        }
+        Ok(matches)
+    }
+
     pub fn write_u8(&mut self, address: GuestAddr, value: u8) -> Result<()> {
         self.range_mut(address, 1, Permissions::WRITE)?[0] = value;
         Ok(())
@@ -524,6 +557,33 @@ mod tests {
         assert_eq!(memory.read_u32(GuestAddr(0x1000)).unwrap(), 0x4030_2010);
         memory.write_u16(GuestAddr(0x1002), 0x8877).unwrap();
         assert_eq!(memory.read_u16(GuestAddr(0x1002)).unwrap(), 0x8877);
+    }
+
+    #[test]
+    fn finds_aligned_words_across_split_regions() {
+        let mut memory = GuestMemory::new();
+        memory
+            .map(GuestAddr(0x1000), 32, Permissions::READ_WRITE, "heap")
+            .unwrap();
+        for address in [0x1000, 0x1008, 0x1011, 0x1018, 0x101c] {
+            memory.write_u32(GuestAddr(address), 0x4433_2211).unwrap();
+        }
+        // The word at 0x1008 now spans three regions.
+        for address in [0x1009, 0x100b] {
+            memory
+                .add_permissions(GuestAddr(address), 1, Permissions::EXECUTE)
+                .unwrap();
+        }
+
+        assert_eq!(
+            memory.find_u32(GuestAddr(0x1000), 32, 0x4433_2211).unwrap(),
+            [0x1000, 0x1008, 0x1018, 0x101c].map(GuestAddr)
+        );
+        assert_eq!(
+            memory.find_u32(GuestAddr(0x1004), 27, 0x4433_2211).unwrap(),
+            [0x1008, 0x1018].map(GuestAddr)
+        );
+        assert!(memory.find_u32(GuestAddr(0x1000), 36, 0).is_err());
     }
 
     #[test]
