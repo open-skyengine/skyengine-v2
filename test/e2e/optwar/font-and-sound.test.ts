@@ -57,7 +57,7 @@ describe("optwar 字体与声音", () => {
 
   it("声音菜单接受循环播放并保持运行", async () => {
     await start();
-    await engine!.delay(2_000);
+    await engine!.waitForPixel(227, 301, [248, 0, 0], { intervalMs: 250 });
 
     // 是否开启音乐？-> 否
     await engine!.click(227, 301, 1_000);

@@ -78,11 +78,11 @@ describe("optwar 进入主菜单", () => {
     fs.rmSync(pluginPath, { force: true });
     engine = await SkyEngineE2e.start("test/fixtures/optwar.mrp", { workDir: ws.dir });
 
-    await engine.delay(2_000);
-    const boot = await engine.screen("bgm-select");
+    const boot = await engine.waitForPixel(227, 301, [248, 0, 0], {
+      name: "bgm-select",
+      intervalMs: 250,
+    });
     expect(boot.pixel(150, 308)).toEqual([0, 0, 0]);
-    // rgb(248, 0, 0)
-    expect(boot.pixel(227, 301)).toEqual([248, 0, 0]);
 
     // 是否开启音乐？-> 否
     await engine.click(227, 301, 1_000);
@@ -122,11 +122,11 @@ describe("optwar 进入主菜单", () => {
       dnsMap: "10.0.0.172->127.0.0.1:1;spd.skymobiapp.com->127.0.0.1:1;rop.skymobiapp.com->127.0.0.1:1",
     });
 
-    await engine.delay(2000);
-    const boot = await engine.screen("bgm-select");
+    const boot = await engine.waitForPixel(227, 301, [248, 0, 0], {
+      name: "bgm-select",
+      intervalMs: 250,
+    });
     expect(boot.pixel(150, 308)).toEqual([0, 0, 0]);
-    // rgb(248, 0, 0)
-    expect(boot.pixel(227, 301)).toEqual([248, 0, 0]);
 
     // 是否开启音乐？-> 否
     await engine.click(227, 301, 1_000);

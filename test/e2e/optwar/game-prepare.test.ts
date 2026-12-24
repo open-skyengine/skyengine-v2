@@ -26,11 +26,11 @@ describe("optwar 进入主菜单", () => {
     }
     engine = await SkyEngineE2e.start("test/fixtures/optwar.mrp", { workDir: ws.dir });
 
-    await engine.delay(2000);
-    const boot = await engine.screen("bgm-select");
+    const boot = await engine.waitForPixel(227, 301, [248, 0, 0], {
+      name: "bgm-select",
+      intervalMs: 250,
+    });
     expect(boot.pixel(150, 308)).toEqual([0, 0, 0]);
-    // rgb(248, 0, 0)
-    expect(boot.pixel(227, 301)).toEqual([248, 0, 0]);
 
     // 是否开启音乐？-> 否
     await engine.click(227, 301, 1_000);
