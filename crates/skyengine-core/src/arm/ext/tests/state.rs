@@ -2501,9 +2501,9 @@ fn startup_capability_probes_report_unavailable() {
     let mut runtime =
         ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
     let mut cpu = ArmCpu::new();
-    for command in [1_105, 2_500] {
+    for (command, argument) in [(1_105, 0), (2_500, 0), (1_114, 0), (1_391, 203_103)] {
         cpu.set_register(0, command);
-        cpu.set_register(1, 0);
+        cpu.set_register(1, argument);
         runtime
             .dispatch(37, 0, &mut cpu, &mut StubServices)
             .unwrap();
@@ -2521,24 +2521,26 @@ fn startup_capability_probes_report_unavailable() {
     let output = runtime.allocate(4, 4).unwrap();
     let output_len = runtime.allocate(4, 4).unwrap();
     let stack = runtime.allocate(8, 4).unwrap();
-    runtime.memory.write_u32(output, 0xaaaa_aaaa).unwrap();
-    runtime.memory.write_u32(output_len, 0xbbbb_bbbb).unwrap();
     runtime.memory.write_u32(stack, output_len.0).unwrap();
     runtime
         .memory
         .write_u32(stack.checked_add(4).unwrap(), 0)
         .unwrap();
-    cpu.set_register(0, 1_210);
-    cpu.set_register(1, 0);
-    cpu.set_register(2, 0);
-    cpu.set_register(3, output.0);
-    cpu.set_register(13, stack.0);
-    runtime
-        .dispatch(38, 0, &mut cpu, &mut StubServices)
-        .unwrap();
-    assert_eq!(cpu.register(0) as i32, -1);
-    assert_eq!(runtime.memory.read_u32(output).unwrap(), 0);
-    assert_eq!(runtime.memory.read_u32(output_len).unwrap(), 0);
+    for command in [1_210, 0x7_0003] {
+        runtime.memory.write_u32(output, 0xaaaa_aaaa).unwrap();
+        runtime.memory.write_u32(output_len, 0xbbbb_bbbb).unwrap();
+        cpu.set_register(0, command);
+        cpu.set_register(1, 0);
+        cpu.set_register(2, 0);
+        cpu.set_register(3, output.0);
+        cpu.set_register(13, stack.0);
+        runtime
+            .dispatch(38, 0, &mut cpu, &mut StubServices)
+            .unwrap();
+        assert_eq!(cpu.register(0) as i32, -1);
+        assert_eq!(runtime.memory.read_u32(output).unwrap(), 0);
+        assert_eq!(runtime.memory.read_u32(output_len).unwrap(), 0);
+    }
 }
 
 #[test]
@@ -2668,11 +2670,43 @@ fn platform_dialog_draws_and_restores_the_screen() {
 
     cpu.set_register(0, title.0);
     cpu.set_register(1, message.0);
-    cpu.set_register(2, 1);
+    cpu.set_register(2, 2);
     assert!(matches!(
         runtime.dispatch(69, 0, &mut cpu, &mut StubServices),
-        Err(Error::Abi(message)) if message == "unsupported platform dialog style 1"
+        Err(Error::Abi(message)) if message == "unsupported platform dialog style 2"
     ));
+}
+
+#[test]
+fn confirmation_dialog_reports_zero_for_confirm_and_one_for_cancel() {
+    let mut runtime =
+        ExtRuntime::new(240, 320, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let mut services = StubServices;
+    runtime
+        .create_platform_dialog(&[0x41], &[0x42], 1, &mut services)
+        .unwrap();
+
+    for (code, result) in [(17, 0), (20, 0), (18, 1), (16, 1)] {
+        assert_eq!(
+            runtime.route_key_event(code, true, &mut services).unwrap(),
+            Some((6, result, 0))
+        );
+        assert_eq!(
+            runtime.route_key_event(code, false, &mut services).unwrap(),
+            None
+        );
+    }
+    for (x, y, result) in [(20, 306, 0), (120, 266, 0), (220, 306, 1)] {
+        runtime
+            .route_pointer_event(x, y, true, &mut services)
+            .unwrap();
+        assert_eq!(
+            runtime
+                .route_pointer_event(x, y, false, &mut services)
+                .unwrap(),
+            Some((6, result, 0))
+        );
+    }
 }
 
 #[test]
@@ -2683,6 +2717,7 @@ fn platform_menu_create_captures_title_items_and_uses_shared_ui_handles() {
         1,
         PlatformDialog {
             previous_screen: Vec::new(),
+            style: 0,
             dialog_screen: Vec::new(),
         },
     );
@@ -3552,6 +3587,7 @@ fn platform_dialog_routes_and_fully_consumes_a_cancel_key() {
         1,
         PlatformDialog {
             previous_screen: Vec::new(),
+            style: 0,
             dialog_screen: Vec::new(),
         },
     );

@@ -608,11 +608,15 @@ impl ExtRuntime {
         style: u32,
         services: &mut dyn NativeServices,
     ) -> Result<u32> {
-        if style != 0 {
-            return Err(Error::Abi(format!(
-                "unsupported platform dialog style {style}"
-            )));
-        }
+        let cancel_label = match style {
+            0 => [0x8fd4, 0x56de],
+            1 => [0x53d6, 0x6d88],
+            _ => {
+                return Err(Error::Abi(format!(
+                    "unsupported platform dialog style {style}"
+                )));
+            }
+        };
         let handle = self.allocate_ui_handle()?;
         let (width, height) = self.screen_dimensions()?;
         let screen_len = usize::try_from(width)
@@ -666,7 +670,7 @@ impl ExtRuntime {
         self.draw_rectangle_to_screen(0, softkey_top, width, 1, green)?;
         self.draw_text_to_screen(&[0x786e, 0x5b9a], 4, softkey_top + 5, green, 0, services)?;
         self.draw_text_to_screen(
-            &[0x8fd4, 0x56de],
+            &cancel_label,
             width.saturating_sub(36),
             softkey_top + 5,
             green,
@@ -679,6 +683,7 @@ impl ExtRuntime {
             handle,
             PlatformDialog {
                 previous_screen,
+                style,
                 dialog_screen,
             },
         );

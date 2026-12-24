@@ -264,6 +264,9 @@ impl ExtRuntime {
                 // Optional platform service initialization. The caller continues its
                 // normal startup without the service unless the result is zero.
                 (2_500, 0) => cpu.set_register(0, u32::MAX),
+                // Optional features listed on a device information page, which shows
+                // them as unsupported when the probe reports -1.
+                (1_114, 0) | (1_391, 203_103) => cpu.set_register(0, u32::MAX),
                 // The network-state notification uses 1 for the normal profile;
                 // callers branch away from startup unless they receive 1 or 1000.
                 (1_020, 0) => cpu.set_register(0, 1),
@@ -314,7 +317,9 @@ impl ExtRuntime {
                 1_222 => self.return_unavailable_platform_extension(cpu)?,
                 // Optional hardware and callback-backed capability queries. The
                 // baseline profile exposes none, and their callers support -1.
-                1_017 | 1_210 | 1_324 if cpu.register(1) == 0 && cpu.register(2) == 0 => {
+                1_017 | 1_210 | 1_324 | 0x7_0003
+                    if cpu.register(1) == 0 && cpu.register(2) == 0 =>
+                {
                     self.return_unavailable_platform_extension(cpu)?
                 }
                 // Optional device metadata blob used to enrich network requests.

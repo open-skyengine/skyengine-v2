@@ -565,6 +565,7 @@ struct GuestGlyph {
 #[derive(Debug)]
 struct PlatformDialog {
     previous_screen: Vec<u8>,
+    style: u32,
     dialog_screen: Vec<u8>,
 }
 
@@ -2197,10 +2198,10 @@ impl ExtRuntime {
                 16 | 18 => Ok(Some((5, 0, 0))),
                 _ => Ok(None),
             },
-            ActivePlatformUi::Dialog(_) => match code {
+            ActivePlatformUi::Dialog(handle) => match code {
                 // Left soft key and select accept; right soft key and power cancel.
-                17 | 20 => Ok(Some((6, 1, 0))),
-                16 | 18 => Ok(Some((6, 0, 0))),
+                17 | 20 => Ok(Some(self.platform_dialog_event(handle, true))),
+                16 | 18 => Ok(Some(self.platform_dialog_event(handle, false))),
                 _ => Ok(None),
             },
             ActivePlatformUi::TextViewer(handle) => match code {
@@ -2230,6 +2231,16 @@ impl ExtRuntime {
                 _ => Ok(None),
             },
         }
+    }
+
+    fn platform_dialog_event(&self, handle: u32, accepted: bool) -> (i32, i32, i32) {
+        // Style 1 callers act on result 0 and dismiss the dialog on result 1.
+        // Style 0 keeps the opposite order of its verified callers.
+        let confirms = self
+            .dialogs
+            .get(&handle)
+            .is_some_and(|dialog| dialog.style == 1);
+        (6, i32::from(accepted != confirms), 0)
     }
 
     fn set_legacy_keypad_state(&mut self, code: i32, pressed: bool) -> Result<()> {
@@ -2323,8 +2334,13 @@ impl ExtRuntime {
         Ok(match capture.action {
             PlatformPointerAction::MenuSelect(index) => Some((4, index as i32, 0)),
             PlatformPointerAction::MenuReturn => Some((5, 0, 0)),
-            PlatformPointerAction::DialogAccept => Some((6, 1, 0)),
-            PlatformPointerAction::DialogCancel => Some((6, 0, 0)),
+            PlatformPointerAction::DialogAccept | PlatformPointerAction::DialogCancel => {
+                let ActivePlatformUi::Dialog(handle) = capture.ui else {
+                    return Ok(None);
+                };
+                let accepted = capture.action == PlatformPointerAction::DialogAccept;
+                Some(self.platform_dialog_event(handle, accepted))
+            }
             PlatformPointerAction::TextViewerAccept => Some((6, 0, 0)),
             PlatformPointerAction::TextViewerReturn => Some((6, 1, 0)),
             PlatformPointerAction::None => None,
