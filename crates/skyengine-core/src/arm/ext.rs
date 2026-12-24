@@ -110,8 +110,7 @@ const DETACHED_GUEST_ALLOCATION_BASE: GuestAddr = GuestAddr(0x5000_0000);
 const LEGACY_KEYPAD_REGISTERS: GuestAddr = GuestAddr(0x8011_0000);
 const LEGACY_KEYPAD_REGISTERS_LEN: usize = 16;
 const SCREEN_BASE: GuestAddr = GuestAddr(HEAP_BASE.0 + MIN_GUEST_RAM_LEN as u32);
-const EXPANDED_SCREEN_BASE: GuestAddr =
-    GuestAddr(HEAP_BASE.0 + MAX_GUEST_HEAP_LEN as u32 + GUEST_MEMORY_GUARD_LEN);
+const EXPANDED_SCREEN_END: GuestAddr = GuestAddr(HEAP_BASE.0 - GUEST_MEMORY_GUARD_LEN);
 const FREE_BLOCK_HEADER_LEN: u32 = 8;
 const HEAP_ALIGNMENT: u32 = 8;
 const BITMAP_ENTRY_SIZE: u32 = 16;
@@ -825,12 +824,24 @@ impl ExtRuntime {
             .0
             .checked_add(heap_len as u32)
             .ok_or_else(|| Error::ArmFault("guest heap end overflow".into()))?;
+        let screen_len = usize::from(screen_width)
+            .checked_mul(usize::from(screen_height))
+            .and_then(|pixels| pixels.checked_mul(2))
+            .ok_or_else(|| Error::ArmFault("guest screen buffer size overflow".into()))?;
+        let screen_memory_len = screen_len.max(SCREEN_STAGING_CAPACITY);
         // Legacy helpers use the full fixed RAM window even when the configured
         // allocator heap is smaller. Larger heaps use a separately guarded screen.
+        // It lies below the heap because some guests scan RAM upwards from the
+        // heap base and go on past the heap end while the screen is above them.
         let (guest_ram_len, screen_base) = if heap_len <= MIN_GUEST_RAM_LEN {
             (MIN_GUEST_RAM_LEN, SCREEN_BASE)
         } else {
-            (heap_len, EXPANDED_SCREEN_BASE)
+            let screen_base = u32::try_from(screen_memory_len)
+                .ok()
+                .and_then(|len| EXPANDED_SCREEN_END.0.checked_sub(len))
+                .map(|base| GuestAddr(base & !(GUEST_MEMORY_GUARD_LEN - 1)))
+                .ok_or_else(|| Error::ArmFault("guest screen buffer size overflow".into()))?;
+            (heap_len, screen_base)
         };
         let mut memory = GuestMemory::new();
         memory.map(
@@ -881,11 +892,6 @@ impl ExtRuntime {
             Permissions::READ_WRITE,
             "legacy keypad registers",
         )?;
-        let screen_len = usize::from(screen_width)
-            .checked_mul(usize::from(screen_height))
-            .and_then(|pixels| pixels.checked_mul(2))
-            .ok_or_else(|| Error::ArmFault("guest screen buffer size overflow".into()))?;
-        let screen_memory_len = screen_len.max(SCREEN_STAGING_CAPACITY);
         memory.map(
             screen_base,
             screen_memory_len,

@@ -5145,11 +5145,11 @@ fn selects_the_expanded_screen_only_above_the_legacy_ram_window() {
         ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", MIN_GUEST_RAM_LEN as u32 + 1).unwrap();
 
     assert_eq!(legacy.screen_base, SCREEN_BASE);
-    assert_eq!(expanded.screen_base, EXPANDED_SCREEN_BASE);
+    assert!(expanded.screen_base < HEAP_BASE);
 }
 
 #[test]
-fn keeps_an_unmapped_guard_between_the_largest_heap_and_expanded_screen() {
+fn keeps_unmapped_guards_around_the_largest_heap() {
     let runtime = ExtRuntime::new(
         240,
         320,
@@ -5160,12 +5160,20 @@ fn keeps_an_unmapped_guard_between_the_largest_heap_and_expanded_screen() {
     .unwrap();
     let heap_end = GuestAddr(HEAP_BASE.0 + MAX_GUEST_HEAP_LEN as u32);
 
-    assert_eq!(runtime.screen_base, EXPANDED_SCREEN_BASE);
+    let screen_end = runtime
+        .screen_base
+        .checked_add(runtime.screen_memory_len as u32)
+        .unwrap();
+
     assert_eq!(
         runtime.memory.read_u32(data_slot_address(91)).unwrap(),
-        EXPANDED_SCREEN_BASE.0
+        runtime.screen_base.0
     );
-    assert_eq!(EXPANDED_SCREEN_BASE.0 - heap_end.0, GUEST_MEMORY_GUARD_LEN);
+    assert_eq!(HEAP_BASE.0 - screen_end.0, GUEST_MEMORY_GUARD_LEN);
+    assert!(runtime.memory.read(runtime.screen_base, 1).is_ok());
+    assert!(runtime.memory.read(GuestAddr(screen_end.0 - 1), 1).is_ok());
+    assert!(runtime.memory.read(screen_end, 1).is_err());
+    assert!(runtime.memory.read(GuestAddr(HEAP_BASE.0 - 1), 1).is_err());
     assert!(runtime.memory.read(GuestAddr(heap_end.0 - 1), 1).is_ok());
     assert!(runtime.memory.read(heap_end, 1).is_err());
     assert!(
@@ -5174,7 +5182,26 @@ fn keeps_an_unmapped_guard_between_the_largest_heap_and_expanded_screen() {
             .read(heap_end, GUEST_MEMORY_GUARD_LEN as usize)
             .is_err()
     );
-    assert!(runtime.memory.read(EXPANDED_SCREEN_BASE, 1).is_ok());
+}
+
+#[test]
+fn keeps_a_large_expanded_screen_clear_of_the_heap() {
+    let runtime = ExtRuntime::new(
+        1023,
+        1025,
+        b"test.mrp",
+        b"start.mr",
+        MAX_GUEST_HEAP_LEN as u32,
+    )
+    .unwrap();
+    let screen_end = runtime
+        .screen_base
+        .checked_add(runtime.screen_memory_len as u32)
+        .unwrap();
+
+    assert_eq!(runtime.screen_memory_len, 1023 * 1025 * 2);
+    assert_eq!(runtime.screen_base.0 % GUEST_MEMORY_GUARD_LEN, 0);
+    assert!(HEAP_BASE.0 - screen_end.0 >= GUEST_MEMORY_GUARD_LEN);
 }
 
 #[test]
@@ -5196,10 +5223,10 @@ fn draws_and_presents_from_the_expanded_screen_address() {
 
     assert_eq!(
         runtime.screen_address(0, 0, 2).unwrap(),
-        EXPANDED_SCREEN_BASE
+        runtime.screen_base
     );
     assert_eq!(
-        runtime.memory.read_u16(EXPANDED_SCREEN_BASE).unwrap(),
+        runtime.memory.read_u16(runtime.screen_base).unwrap(),
         screen_color
     );
     assert_eq!(

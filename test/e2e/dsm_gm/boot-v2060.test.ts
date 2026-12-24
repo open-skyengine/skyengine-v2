@@ -1,7 +1,12 @@
 import { access, copyFile, readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SkyEngineE2e, SkyEngineWorkspace, type PpmImage } from "../engine-e2e.js";
+import {
+  SkyEngineE2e,
+  SkyEngineWorkspace,
+  type PpmImage,
+  type SkyEngineE2eOptions,
+} from "../engine-e2e.js";
 
 const ROW_HEIGHT = 24;
 
@@ -35,9 +40,10 @@ describe("冒泡MRP列表 v2060", () => {
     ws = undefined;
   });
 
-  async function startToList(): Promise<SkyEngineE2e> {
+  async function startToList(options: SkyEngineE2eOptions = {}): Promise<SkyEngineE2e> {
     const started = await SkyEngineE2e.start("test/fixtures/sky_dsm_gm_v2060.mrp", {
       workDir: ws!.dir,
+      ...options,
     });
     engine = started;
     // 首次启动会先校验字库并逐项探测平台能力
@@ -125,6 +131,13 @@ describe("冒泡MRP列表 v2060", () => {
     const second = await startToList();
     await moveDown(second, 1);
     await stopWithoutFault(second);
+  });
+
+  it("16M 内存下首次启动进入列表", async () => {
+    ws = await SkyEngineWorkspace.create();
+    const list = await startToList({ memory: "16M" });
+    await moveDown(list, 1);
+    await stopWithoutFault(list);
   });
 
   it("从列表启动其他应用", async () => {
