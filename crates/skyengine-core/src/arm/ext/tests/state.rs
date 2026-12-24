@@ -5125,7 +5125,7 @@ fn exposes_the_configured_heap_to_the_guest() {
 fn keeps_the_legacy_screen_address_and_complete_ram_window_for_ordinary_heaps() {
     let mut runtime =
         ExtRuntime::new(240, 320, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
-    let final_ram_page = GuestAddr(SCREEN_BASE.0 - GUEST_MEMORY_GUARD_LEN);
+    let final_ram_page = GuestAddr(SCREEN_BASE.0 - GUEST_PAGE_LEN as u32);
 
     assert_eq!(runtime.screen_base, SCREEN_BASE);
     assert_eq!(
@@ -5145,17 +5145,24 @@ fn keeps_the_legacy_screen_address_and_complete_ram_window_for_ordinary_heaps() 
 }
 
 #[test]
-fn selects_the_expanded_screen_only_above_the_legacy_ram_window() {
+fn moves_the_screen_only_for_heaps_larger_than_the_legacy_ram_window() {
     let legacy = ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", MIN_GUEST_RAM_LEN as u32).unwrap();
     let expanded =
         ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", MIN_GUEST_RAM_LEN as u32 + 1).unwrap();
+    let legacy_end = SCREEN_BASE
+        .checked_add(legacy.screen_memory_len as u32)
+        .unwrap();
 
     assert_eq!(legacy.screen_base, SCREEN_BASE);
-    assert!(expanded.screen_base < HEAP_BASE);
+    assert!(legacy.memory.read(legacy_end, 1).is_err());
+    assert_eq!(
+        expanded.screen_base.0,
+        SCREEN_BASE.0 + GUEST_PAGE_LEN as u32
+    );
 }
 
 #[test]
-fn keeps_unmapped_guards_around_the_largest_heap() {
+fn keeps_the_screen_directly_above_the_largest_heap() {
     let runtime = ExtRuntime::new(
         240,
         320,
@@ -5164,50 +5171,55 @@ fn keeps_unmapped_guards_around_the_largest_heap() {
         MAX_GUEST_HEAP_LEN as u32,
     )
     .unwrap();
-    let heap_end = GuestAddr(HEAP_BASE.0 + MAX_GUEST_HEAP_LEN as u32);
+    let heap_end = runtime.memory.read_u32(data_slot_address(110)).unwrap();
 
-    let screen_end = runtime
-        .screen_base
-        .checked_add(runtime.screen_memory_len as u32)
-        .unwrap();
-
+    // Some guests append their screen buffer to the free list as an offset
+    // from the heap base, which only works for memory above the heap end.
+    assert_eq!(runtime.screen_base.0, heap_end);
     assert_eq!(
         runtime.memory.read_u32(data_slot_address(91)).unwrap(),
         runtime.screen_base.0
     );
-    assert_eq!(HEAP_BASE.0 - screen_end.0, GUEST_MEMORY_GUARD_LEN);
-    assert!(runtime.memory.read(runtime.screen_base, 1).is_ok());
-    assert!(runtime.memory.read(GuestAddr(screen_end.0 - 1), 1).is_ok());
-    assert!(runtime.memory.read(screen_end, 1).is_err());
     assert!(runtime.memory.read(GuestAddr(HEAP_BASE.0 - 1), 1).is_err());
-    assert!(runtime.memory.read(GuestAddr(heap_end.0 - 1), 1).is_ok());
-    assert!(runtime.memory.read(heap_end, 1).is_err());
-    assert!(
-        runtime
-            .memory
-            .read(heap_end, GUEST_MEMORY_GUARD_LEN as usize)
-            .is_err()
-    );
 }
 
 #[test]
-fn keeps_a_large_expanded_screen_clear_of_the_heap() {
+fn keeps_the_expanded_ram_probe_window_mapped() {
+    for heap_len in [MIN_GUEST_RAM_LEN + 1, MAX_GUEST_HEAP_LEN] {
+        let runtime = ExtRuntime::new(240, 320, b"test.mrp", b"start.mr", heap_len as u32).unwrap();
+
+        // The probe walks from the heap base to 16 MiB above the legacy window.
+        assert!(
+            runtime
+                .memory
+                .check_range(
+                    HEAP_BASE,
+                    MIN_GUEST_RAM_LEN + 16 * 1024 * 1024,
+                    Permissions::READ_WRITE,
+                )
+                .is_ok()
+        );
+        assert!(runtime.memory.read(EXPANDED_RAM_END, 1).is_err());
+    }
+}
+
+#[test]
+fn maps_a_large_screen_above_the_largest_heap() {
     let runtime = ExtRuntime::new(
-        1023,
-        1025,
+        2048,
+        2304,
         b"test.mrp",
         b"start.mr",
         MAX_GUEST_HEAP_LEN as u32,
     )
     .unwrap();
-    let screen_end = runtime
-        .screen_base
-        .checked_add(runtime.screen_memory_len as u32)
-        .unwrap();
+    let screen_len = 2048 * 2304 * 2;
+    let screen_end = runtime.screen_base.checked_add(screen_len).unwrap();
 
-    assert_eq!(runtime.screen_memory_len, 1023 * 1025 * 2);
-    assert_eq!(runtime.screen_base.0 % GUEST_MEMORY_GUARD_LEN, 0);
-    assert!(HEAP_BASE.0 - screen_end.0 >= GUEST_MEMORY_GUARD_LEN);
+    assert_eq!(runtime.screen_memory_len, screen_len as usize);
+    assert!(screen_end > EXPANDED_RAM_END);
+    assert!(runtime.memory.read(GuestAddr(screen_end.0 - 1), 1).is_ok());
+    assert!(runtime.memory.read(screen_end, 1).is_err());
 }
 
 #[test]

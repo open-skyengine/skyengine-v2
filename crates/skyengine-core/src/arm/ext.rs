@@ -99,7 +99,7 @@ const MODULE_STRIDE: u32 = 0x0010_0000;
 const HEAP_BASE: GuestAddr = GuestAddr(0x2000_0000);
 const MIN_GUEST_RAM_LEN: usize = 8 * 1024 * 1024;
 const MAX_GUEST_HEAP_LEN: usize = 16 * 1024 * 1024;
-const GUEST_MEMORY_GUARD_LEN: u32 = 4 * 1024;
+const GUEST_PAGE_LEN: usize = 4 * 1024;
 const SCREEN_STAGING_CAPACITY: usize = 1024 * 1024;
 #[cfg(test)]
 const DEFAULT_HEAP_LEN: usize = 4 * 1024 * 1024;
@@ -111,7 +111,7 @@ const DETACHED_GUEST_ALLOCATION_BASE: GuestAddr = GuestAddr(0x5000_0000);
 const LEGACY_KEYPAD_REGISTERS: GuestAddr = GuestAddr(0x8011_0000);
 const LEGACY_KEYPAD_REGISTERS_LEN: usize = 16;
 const SCREEN_BASE: GuestAddr = GuestAddr(HEAP_BASE.0 + MIN_GUEST_RAM_LEN as u32);
-const EXPANDED_SCREEN_END: GuestAddr = GuestAddr(HEAP_BASE.0 - GUEST_MEMORY_GUARD_LEN);
+const EXPANDED_RAM_END: GuestAddr = GuestAddr(SCREEN_BASE.0 + 16 * 1024 * 1024);
 const FREE_BLOCK_HEADER_LEN: u32 = 8;
 const HEAP_ALIGNMENT: u32 = 8;
 const BITMAP_ENTRY_SIZE: u32 = 16;
@@ -828,19 +828,15 @@ impl ExtRuntime {
             .ok_or_else(|| Error::ArmFault("guest screen buffer size overflow".into()))?;
         let screen_memory_len = screen_len.max(SCREEN_STAGING_CAPACITY);
         // Legacy helpers use the full fixed RAM window even when the configured
-        // allocator heap is smaller. Larger heaps use a separately guarded screen.
-        // It lies below the heap because some guests scan RAM upwards from the
-        // heap base and go on past the heap end while the screen is above them.
-        let (guest_ram_len, screen_base) = if heap_len <= MIN_GUEST_RAM_LEN {
-            (MIN_GUEST_RAM_LEN, SCREEN_BASE)
-        } else {
-            let screen_base = u32::try_from(screen_memory_len)
-                .ok()
-                .and_then(|len| EXPANDED_SCREEN_END.0.checked_sub(len))
-                .map(|base| GuestAddr(base & !(GUEST_MEMORY_GUARD_LEN - 1)))
-                .ok_or_else(|| Error::ArmFault("guest screen buffer size overflow".into()))?;
-            (heap_len, screen_base)
-        };
+        // allocator heap is smaller. The screen always follows that window, because
+        // some guests lend their screen buffer to the heap as memory above its end.
+        let guest_ram_len = heap_len
+            .max(MIN_GUEST_RAM_LEN)
+            .next_multiple_of(GUEST_PAGE_LEN);
+        let screen_base = HEAP_BASE.checked_add(guest_ram_len as u32)?;
+        let screen_end = u32::try_from(screen_memory_len)
+            .map_err(|_| Error::ArmFault("guest screen buffer size exceeds u32".into()))
+            .and_then(|len| Ok(screen_base.checked_add(len)?))?;
         let mut memory = GuestMemory::new();
         memory.map(
             PLATFORM_TABLE,
@@ -896,6 +892,16 @@ impl ExtRuntime {
             Permissions::READ_WRITE,
             "screen memory",
         )?;
+        // Extended-RAM probes scan the fixed window and, if the screen lies above
+        // its end, go on to the end of the expanded window without a fault handler.
+        if screen_base > SCREEN_BASE && screen_end < EXPANDED_RAM_END {
+            memory.map(
+                screen_end,
+                (EXPANDED_RAM_END.0 - screen_end.0) as usize,
+                Permissions::READ_WRITE,
+                "expanded guest RAM",
+            )?;
+        }
 
         for slot in 0..PLATFORM_SLOT_COUNT {
             let value = if is_function_slot(slot) {

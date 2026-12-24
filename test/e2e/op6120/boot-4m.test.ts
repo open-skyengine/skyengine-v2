@@ -44,7 +44,7 @@ describe("op6120 cold boot", () => {
     ws = undefined;
   });
 
-  it("allocates Flash SCRRAM outside LG_mem and completes startup", async () => {
+  it.each(["4M", "16M"] as const)("allocates Flash SCRRAM and completes startup with %s", async memory => {
     expect(await sha256("test/fixtures/op6120.mrp")).toBe(MRP_SHA256);
 
     ws = await SkyEngineWorkspace.create();
@@ -58,7 +58,7 @@ describe("op6120 cold boot", () => {
 
     engine = await SkyEngineE2e.start(mrp, {
       workDir: ws.dir,
-      memory: "4M",
+      memory,
       dnsMap: LOCAL_DNS_MAP,
       timeoutMs: 90_000,
     });

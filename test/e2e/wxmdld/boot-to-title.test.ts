@@ -48,7 +48,8 @@ describe("wxmdld 冷暖启动", () => {
     ws = undefined;
   });
 
-  it("生成完整 SKY/AVM 并进入可交互标题画面", async () => {
+  // 16M 时游戏会把屏幕缓冲区并入 LG_mem，要求屏幕位于应用堆之上。
+  it.each(["6M", "16M"] as const)("%s 内存下生成完整 SKY/AVM 并进入可交互标题画面", async memory => {
     expect(await sha256("test/fixtures/wxmdld.mrp")).toBe(MRP_SHA256);
 
     ws = await SkyEngineWorkspace.create();
@@ -60,7 +61,7 @@ describe("wxmdld 冷暖启动", () => {
     await rm(avm, { force: true });
 
     // 冷启动必须真正完成资源转换，不能依赖仓库或其它并发用例留下的缓存。
-    engine = await SkyEngineE2e.start(mrp, { workDir: ws.dir, timeoutMs: 90_000 });
+    engine = await SkyEngineE2e.start(mrp, { workDir: ws.dir, memory, timeoutMs: 90_000 });
     const coldTitle = await waitForFrame(engine, "cold-title", TITLE_SHA256, 90_000);
     expect(coldTitle.uniqueColorCount()).toBe(196);
     expect(coldTitle.pixel(20, 20)).toEqual([224, 220, 216]);
@@ -74,7 +75,7 @@ describe("wxmdld 冷暖启动", () => {
     engine = undefined;
 
     // 同目录暖启动必须复用刚生成的文件，并仍落在完全相同的静态标题帧。
-    engine = await SkyEngineE2e.start(mrp, { workDir: ws.dir, timeoutMs: 30_000 });
+    engine = await SkyEngineE2e.start(mrp, { workDir: ws.dir, memory, timeoutMs: 30_000 });
     const warmTitle = await waitForFrame(engine, "warm-title", TITLE_SHA256, 30_000);
     expect(coldTitle.diffPixelCount(warmTitle)).toBe(0);
 

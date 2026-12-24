@@ -13,14 +13,14 @@ describe("gtcm 进入主界面", () => {
     ws = undefined;
   });
 
-  it("游戏正常启动", async () => {
+  it.each(["6M", "16M"] as const)("%s 内存下游戏正常启动", async memory => {
     // 每个用例使用独立的 mythroad 数据副本,避免并发执行时互相覆盖插件/缓存/存档。
     ws = await SkyEngineWorkspace.create();
     fs.rmSync(ws.path('mythroad/gtcm'), { recursive: true, force: true })
     
     // gtcm 面向 320x480 竖屏真机,启动时经 plat(101,3) 请求横屏,
     // 模拟器窗口自动翻转为 480x320——断言坐标仍是横屏坐标。
-    engine = await SkyEngineE2e.start("test/fixtures/gtcm.mrp", { workDir: ws.dir, screen: "320x480" });
+    engine = await SkyEngineE2e.start("test/fixtures/gtcm.mrp", { workDir: ws.dir, memory, screen: "320x480" });
 
     await engine.delay(7000);
     // 不开启音乐
