@@ -279,6 +279,8 @@ impl ExtRuntime {
         }
     }
 
+    /// Returns the received bytes, empty while an open connection has no data.
+    /// `None` means that the socket failed or that the peer closed it.
     pub(super) fn receive_native_socket(&mut self, handle: i32, len: usize) -> Option<Vec<u8>> {
         if len > self.heap_len || self.native_socket_state(handle) != 0 {
             return None;
@@ -293,6 +295,7 @@ impl ExtRuntime {
         socket.receive_mode = NativeSocketReceiveMode::Polling;
         loop {
             match stream.read(&mut bytes) {
+                Ok(0) if len != 0 => return None,
                 Ok(read) => {
                     bytes.truncate(read);
                     return Some(bytes);
@@ -303,7 +306,7 @@ impl ExtRuntime {
                         thread::sleep(Duration::from_millis(1));
                         continue;
                     }
-                    return None;
+                    return Some(Vec::new());
                 }
                 Err(_) => {
                     socket.state = NativeSocketState::Failed;
@@ -313,6 +316,8 @@ impl ExtRuntime {
         }
     }
 
+    /// Returns the accepted byte count, zero while the send buffer is full.
+    /// `None` means that the socket failed.
     pub(super) fn send_native_socket(&mut self, handle: i32, bytes: &[u8]) -> Option<usize> {
         if bytes.len() > self.heap_len || self.native_socket_state(handle) != 0 {
             return None;
@@ -322,7 +327,10 @@ impl ExtRuntime {
             let NativeSocketState::Connected(stream) = &mut socket.state else {
                 return None;
             };
-            let written = stream.write(bytes).ok();
+            let written = match stream.write(bytes) {
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Some(0),
+                result => result.ok(),
+            };
             if written.is_some_and(|written| written != 0)
                 && socket.receive_mode == NativeSocketReceiveMode::BeforeSend
             {

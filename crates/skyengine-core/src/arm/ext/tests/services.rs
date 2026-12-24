@@ -1820,7 +1820,7 @@ fn native_stream_socket_connects_polls_and_transfers_on_loopback() {
         if cpu.register(0) == 4 {
             break;
         }
-        assert_eq!(cpu.register(0) as i32, -1);
+        assert_eq!(cpu.register(0), 0);
         assert!(Instant::now() < deadline, "loopback receive timed out");
         thread::sleep(Duration::from_millis(1));
     }
@@ -1833,7 +1833,7 @@ fn native_stream_socket_connects_polls_and_transfers_on_loopback() {
     runtime
         .dispatch(87, 0, &mut cpu, &mut StubServices)
         .unwrap();
-    assert_eq!(cpu.register(0) as i32, -1);
+    assert_eq!(cpu.register(0), 0);
     assert!(
         poll_started.elapsed() < Duration::from_millis(100),
         "receive stopped polling after the initial response"
@@ -1860,6 +1860,92 @@ fn native_stream_socket_connects_polls_and_transfers_on_loopback() {
         .dispatch(82, 0, &mut cpu, &mut StubServices)
         .unwrap();
     assert_eq!(cpu.register(0), 0);
+}
+
+fn connected_native_socket(runtime: &mut ExtRuntime, port: u16) -> i32 {
+    let handle = runtime.allocate_native_socket_handle().unwrap().unwrap();
+    let ip = u32::from_be_bytes(Ipv4Addr::LOCALHOST.octets());
+    assert_eq!(
+        runtime.connect_native_socket(handle, ip, u32::from(port), 1),
+        2
+    );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while runtime.native_socket_state(handle) != 0 {
+        assert!(Instant::now() < deadline, "loopback connect timed out");
+        thread::sleep(Duration::from_millis(1));
+    }
+    handle
+}
+
+#[test]
+fn native_stream_receive_distinguishes_an_idle_peer_from_a_closed_one() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let handle = connected_native_socket(&mut runtime, port);
+    let (mut peer, _) = listener.accept().unwrap();
+    let output = runtime.allocate(4, 1).unwrap();
+    let mut cpu = ArmCpu::new();
+    let mut receive = |len: u32| {
+        cpu.set_register(0, handle as u32);
+        cpu.set_register(1, output.0);
+        cpu.set_register(2, len);
+        runtime
+            .dispatch(87, 0, &mut cpu, &mut StubServices)
+            .unwrap();
+        cpu.register(0) as i32
+    };
+
+    // An open connection without pending data is not a failure.
+    for _ in 0..3 {
+        assert_eq!(receive(4), 0);
+    }
+
+    // Data sent before the peer closes is still delivered in full.
+    peer.write_all(b"last").unwrap();
+    drop(peer);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut received = receive(4);
+    while received == 0 {
+        assert!(Instant::now() < deadline, "loopback receive timed out");
+        thread::sleep(Duration::from_millis(1));
+        received = receive(4);
+    }
+    assert_eq!(received, 4);
+
+    let mut closed = receive(4);
+    while closed == 0 {
+        assert!(Instant::now() < deadline, "peer close was not reported");
+        thread::sleep(Duration::from_millis(1));
+        closed = receive(4);
+    }
+    assert_eq!(closed, -1);
+    assert_eq!(receive(4), -1);
+}
+
+#[test]
+fn native_stream_send_reports_a_full_buffer_as_zero_bytes() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let handle = connected_native_socket(&mut runtime, port);
+    let (_peer, _) = listener.accept().unwrap();
+    assert_eq!(runtime.send_native_socket(handle, b"ping"), Some(4));
+
+    // The peer never reads, so the host send buffer eventually fills up.
+    let chunk = vec![0_u8; 64 * 1024];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let sent = runtime.send_native_socket(handle, &chunk);
+        if sent == Some(0) {
+            break;
+        }
+        assert!(sent.is_some(), "a full send buffer was reported as failure");
+        assert!(Instant::now() < deadline, "send buffer never filled up");
+    }
+    assert_eq!(runtime.native_socket_state(handle), 0);
 }
 
 #[test]
