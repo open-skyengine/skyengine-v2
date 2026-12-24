@@ -331,15 +331,19 @@ describe("talkcat 进入游戏", () => {
     expect(postDownload.diffPixelCount(installProgress)).toBeGreaterThan(0);
 
     const fartDir = ws.path("mythroad/talkcat/fart");
-    let fartAction: PpmImage | undefined;
     await vi.waitFor(async () => {
       expect(existsSync(`${fartDir}/17`)).toBe(true);
       expect(existsSync(`${fartDir}/sfart3.mp3`)).toBe(true);
-      const screen = await engine!.screen("fart-action");
-      fartAction = screen;
+      const screen = await engine!.screen("fart-installed");
       expect(installProgress.diffPixelCount(screen)).toBeGreaterThan(10_000);
     }, { timeout: 30_000, interval: 100 });
-    if (!fartAction) throw new Error("talkcat fart action screen was not captured");
+    // 安装完成到动画开始之间会短暂显示静止帧，单张截图可能恰好落在其中；
+    // 动画约持续 1 秒，因此连续取样覆盖这段时间。
+    const fartActions: PpmImage[] = [];
+    for (let sample = 0; sample < 8; sample++) {
+      await engine.delay(100);
+      fartActions.push(await engine.screen(`fart-action-${sample}`));
+    }
     expect(readdirSync(fartDir)).toHaveLength(20);
     for (let frame = 1; frame <= 17; frame++) {
       expect(statSync(`${fartDir}/${frame}`).size).toBe(124_620);
@@ -350,7 +354,9 @@ describe("talkcat 进入游戏", () => {
 
     await engine.delay(15_000);
     const stable = await engine.screen("fart-stable");
-    expect(fartAction.diffPixelCount(stable)).toBeGreaterThan(10_000);
+    expect(
+      Math.max(...fartActions.map((screen) => screen.diffPixelCount(stable))),
+    ).toBeGreaterThan(10_000);
 
     expect(await engine.waitForExit(100)).toBe(false);
     const runtimeLog = readFileSync(engine.stderrPath, "utf-8");
