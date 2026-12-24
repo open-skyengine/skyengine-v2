@@ -59,7 +59,8 @@ describe("gwkdl 进入准备界面", () => {
     expect(secondBgm.diffPixelCount(firstBgm)).toBe(0);
 
     // 是否开启音乐？-> 否
-    await engine.click(227, 301, 1_000);
+    // 该界面约每 100ms 轮询一次触摸状态，按住时间必须长于一个周期才不会漏检。
+    await engine.click(227, 301, 1_000, 250);
 
     // 进入“请按任意键界面”
     const wake = await engine.waitForScreen(

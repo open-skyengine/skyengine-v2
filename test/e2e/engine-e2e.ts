@@ -166,9 +166,9 @@ export class SkyEngineE2e {
     return Number(match[1]);
   }
 
-  async click(x: number, y: number, timeoutMs = 2_000): Promise<void> {
+  async click(x: number, y: number, timeoutMs = 2_000, holdMs?: number): Promise<void> {
     const previous = await this.drawCount();
-    const response = await this.command(`CLICK ${x} ${y}`);
+    const response = await this.command(holdMs != null ? `CLICK ${x} ${y} ${holdMs}` : `CLICK ${x} ${y}`);
     const accepted = /^OK click draw_count (\d+)$/.exec(response);
     try {
       await this.waitDrawAfter(accepted ? Number(accepted[1]) : previous, timeoutMs);
