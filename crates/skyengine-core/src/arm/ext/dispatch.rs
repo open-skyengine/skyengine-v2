@@ -259,6 +259,11 @@ impl ExtRuntime {
                 // Parameterless platform notification. Its wrapper normalizes the
                 // result to 0/-1, and every verified caller discards that result.
                 (2_703, 0) => cpu.set_register(0, 0),
+                // Optional platform capability probe. The caller discards the result.
+                (1_105, 0) => cpu.set_register(0, u32::MAX),
+                // Optional platform service initialization. The caller continues its
+                // normal startup without the service unless the result is zero.
+                (2_500, 0) => cpu.set_register(0, u32::MAX),
                 // The network-state notification uses 1 for the normal profile;
                 // callers branch away from startup unless they receive 1 or 1000.
                 (1_020, 0) => cpu.set_register(0, 1),
@@ -308,8 +313,8 @@ impl ExtRuntime {
                 // Optional platform metadata query. No metadata provider is configured.
                 1_222 => self.return_unavailable_platform_extension(cpu)?,
                 // Optional hardware and callback-backed capability queries. The
-                // baseline profile exposes neither, and their callers support -1.
-                1_017 | 1_324 if cpu.register(1) == 0 && cpu.register(2) == 0 => {
+                // baseline profile exposes none, and their callers support -1.
+                1_017 | 1_210 | 1_324 if cpu.register(1) == 0 && cpu.register(2) == 0 => {
                     self.return_unavailable_platform_extension(cpu)?
                 }
                 // Optional device metadata blob used to enrich network requests.
@@ -460,6 +465,9 @@ impl ExtRuntime {
                         },
                     )
                 }
+                // Pathless recording capability probe. Its callback field points to an
+                // empty caller-owned slot, and any failure skips the feature.
+                2_700 if self.is_platform_recording_probe(cpu)? => cpu.set_register(0, u32::MAX),
                 // Caller-owned WAV recording request. The headless profile has no
                 // capture provider, so the verified request shape reports unavailable.
                 2_700 => {

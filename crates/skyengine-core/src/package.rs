@@ -256,7 +256,11 @@ impl Package {
     }
 
     pub fn find_unique(&self, name: &[u8]) -> Result<&PackageEntry> {
-        let mut matches = self.entries.iter().filter(|entry| entry.name == name);
+        let name = c_string(name);
+        let mut matches = self
+            .entries
+            .iter()
+            .filter(|entry| c_string(&entry.name) == name);
         let entry = matches
             .next()
             .ok_or_else(|| Error::EntryNotFound(String::from_utf8_lossy(name).into_owned()))?;
@@ -273,10 +277,14 @@ impl Package {
     /// Updated packages can prepend replacement entries before the retained
     /// original directory. Runtime lookup observes the first matching entry,
     /// while `find_unique` remains available for ambiguity diagnostics.
+    ///
+    /// Names are compared as C strings: repackaged applications patch a shorter
+    /// name into an MR string constant and pad the rest with NUL bytes.
     pub fn resolve(&self, name: &[u8]) -> Result<&PackageEntry> {
+        let name = c_string(name);
         self.entries
             .iter()
-            .find(|entry| entry.name == name)
+            .find(|entry| c_string(&entry.name) == name)
             .ok_or_else(|| Error::EntryNotFound(String::from_utf8_lossy(name).into_owned()))
     }
 
@@ -323,11 +331,15 @@ impl Package {
 }
 
 fn fixed_string(bytes: &[u8]) -> Vec<u8> {
+    c_string(bytes).to_vec()
+}
+
+fn c_string(bytes: &[u8]) -> &[u8] {
     let end = bytes
         .iter()
         .position(|byte| *byte == 0)
         .unwrap_or(bytes.len());
-    bytes[..end].to_vec()
+    &bytes[..end]
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> Result<u16> {
@@ -431,5 +443,30 @@ mod tests {
             Err(Error::AmbiguousEntry(_))
         ));
         assert_eq!(package.read_named(b"start.mr").unwrap(), b"old");
+    }
+
+    #[test]
+    fn lookup_ignores_the_nul_padding_of_a_patched_name() {
+        let mut bytes = vec![0_u8; 300];
+        bytes[0..4].copy_from_slice(b"MRPG");
+        bytes[4..8].copy_from_slice(&257_u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&300_u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&240_u32.to_le_bytes());
+        bytes[240..244].copy_from_slice(&9_u32.to_le_bytes());
+        bytes[244..253].copy_from_slice(b"logo.ext\0");
+        bytes[253..257].copy_from_slice(&280_u32.to_le_bytes());
+        bytes[257..261].copy_from_slice(&3_u32.to_le_bytes());
+        bytes[280..283].copy_from_slice(b"ext");
+
+        let package = Package::parse(
+            PathBuf::from("patched.mrp"),
+            bytes.into(),
+            ResourceLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(package.read_named(b"logo.ext\0\0\0\0\0\0").unwrap(), b"ext");
+        assert!(package.find_unique(b"logo.ext\0\0").is_ok());
+        assert!(package.resolve(b"logo.ex").is_err());
+        assert!(package.resolve(b"logo.ext2").is_err());
     }
 }

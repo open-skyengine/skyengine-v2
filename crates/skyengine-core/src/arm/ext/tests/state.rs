@@ -2497,6 +2497,95 @@ fn platform_menu_data_query_reports_no_provider() {
 }
 
 #[test]
+fn startup_capability_probes_report_unavailable() {
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let mut cpu = ArmCpu::new();
+    for command in [1_105, 2_500] {
+        cpu.set_register(0, command);
+        cpu.set_register(1, 0);
+        runtime
+            .dispatch(37, 0, &mut cpu, &mut StubServices)
+            .unwrap();
+        assert_eq!(cpu.register(0) as i32, -1);
+
+        cpu.set_register(0, command);
+        cpu.set_register(1, 1);
+        assert!(
+            runtime
+                .dispatch(37, 0, &mut cpu, &mut StubServices)
+                .is_err()
+        );
+    }
+
+    let output = runtime.allocate(4, 4).unwrap();
+    let output_len = runtime.allocate(4, 4).unwrap();
+    let stack = runtime.allocate(8, 4).unwrap();
+    runtime.memory.write_u32(output, 0xaaaa_aaaa).unwrap();
+    runtime.memory.write_u32(output_len, 0xbbbb_bbbb).unwrap();
+    runtime.memory.write_u32(stack, output_len.0).unwrap();
+    runtime
+        .memory
+        .write_u32(stack.checked_add(4).unwrap(), 0)
+        .unwrap();
+    cpu.set_register(0, 1_210);
+    cpu.set_register(1, 0);
+    cpu.set_register(2, 0);
+    cpu.set_register(3, output.0);
+    cpu.set_register(13, stack.0);
+    runtime
+        .dispatch(38, 0, &mut cpu, &mut StubServices)
+        .unwrap();
+    assert_eq!(cpu.register(0) as i32, -1);
+    assert_eq!(runtime.memory.read_u32(output).unwrap(), 0);
+    assert_eq!(runtime.memory.read_u32(output_len).unwrap(), 0);
+}
+
+#[test]
+fn pathless_recording_probe_reports_unavailable() {
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let input = runtime.allocate(16, 4).unwrap();
+    let callback = runtime.allocate(4, 4).unwrap();
+    let stack = runtime.allocate(8, 4).unwrap();
+    for (index, value) in [0, 0, 1, 3].into_iter().enumerate() {
+        runtime
+            .memory
+            .write_u32(input.checked_add(index as u32 * 4).unwrap(), value)
+            .unwrap();
+    }
+    runtime.memory.write_u32(callback, 0).unwrap();
+    runtime.memory.write_u32(stack, 0).unwrap();
+    runtime
+        .memory
+        .write_u32(stack.checked_add(4).unwrap(), callback.0)
+        .unwrap();
+
+    let mut cpu = ArmCpu::new();
+    let mut probe = |runtime: &mut ExtRuntime| {
+        cpu.set_register(0, 2_700);
+        cpu.set_register(1, input.0);
+        cpu.set_register(2, 16);
+        cpu.set_register(3, 0);
+        cpu.set_register(13, stack.0);
+        runtime
+            .dispatch(38, 0, &mut cpu, &mut StubServices)
+            .map(|_| cpu.register(0) as i32)
+    };
+    assert_eq!(probe(&mut runtime).unwrap(), -1);
+
+    // A supplied callback or another mode is not part of the verified subset.
+    runtime.memory.write_u32(callback, 0x1000_0001).unwrap();
+    assert!(probe(&mut runtime).is_err());
+    runtime.memory.write_u32(callback, 0).unwrap();
+    runtime
+        .memory
+        .write_u32(input.checked_add(12).unwrap(), 2)
+        .unwrap();
+    assert!(probe(&mut runtime).is_err());
+}
+
+#[test]
 fn platform_sim_query_returns_a_valid_empty_slot_list() {
     let mut runtime =
         ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();

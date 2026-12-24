@@ -304,6 +304,22 @@ impl ExtRuntime {
         Ok(())
     }
 
+    pub(super) fn is_platform_recording_probe(&self, cpu: &ArmCpu) -> Result<bool> {
+        let input = GuestAddr(cpu.register(1));
+        if input.0 == 0 || cpu.register(2) != 16 || cpu.register(3) != 0 {
+            return Ok(false);
+        }
+        for (index, expected) in [0, 0, 1, 3].into_iter().enumerate() {
+            if self.memory.read_u32(input.checked_add(index as u32 * 4)?)? != expected {
+                return Ok(false);
+            }
+        }
+        let stack_pointer = GuestAddr(cpu.register(13));
+        let callback = GuestAddr(self.memory.read_u32(stack_pointer.checked_add(4)?)?);
+        Ok(self.memory.read_u32(stack_pointer)? == 0
+            && (callback.0 == 0 || self.memory.read_u32(callback)? == 0))
+    }
+
     pub(super) fn return_platform_runtime_profile(&mut self, cpu: &mut ArmCpu) -> Result<()> {
         let output = GuestAddr(cpu.register(3));
         let output_len = GuestAddr(self.memory.read_u32(GuestAddr(cpu.register(13)))?);
