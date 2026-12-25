@@ -606,4 +606,8 @@ fn work_paths_map_the_guest_c_drive_to_the_runtime_root() {
     );
     assert_eq!(safe_work_path(root, b"D:/mythroad/file"), None);
     assert_eq!(safe_work_path(root, b"C:/../file"), None);
+    assert_eq!(
+        safe_work_path(root, b"C:/mythroad/\xd6\xd0\xce\xc4.mrp"),
+        Some(PathBuf::from("device/mythroad/中文.mrp"))
+    );
 }

@@ -388,7 +388,8 @@ pub(super) fn lua_index(value: Option<&Value>, len: usize, default: i64) -> Resu
 }
 
 pub(super) fn safe_work_path(work_dir: &std::path::Path, bytes: &[u8]) -> Option<PathBuf> {
-    let mut path = std::str::from_utf8(bytes).ok()?;
+    let text = crate::mr::guest_path_text(bytes)?;
+    let mut path = text.as_ref();
     if path.starts_with('/') || path.starts_with('\\') {
         return None;
     }

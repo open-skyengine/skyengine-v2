@@ -22,6 +22,7 @@ use crate::{
 
 use super::{
     chunk::{MrChunk, Prototype},
+    guest_path_text,
     value::{Table, TableRef, Value},
 };
 
@@ -1425,7 +1426,8 @@ fn native_extension_profile(platform: u8, version: u32) -> NativeExtensionProfil
 }
 
 fn safe_work_path(work_dir: &Path, bytes: &[u8]) -> Option<PathBuf> {
-    let mut path = std::str::from_utf8(bytes).ok()?;
+    let text = guest_path_text(bytes)?;
+    let mut path = text.as_ref();
     if path.starts_with('/') || path.starts_with('\\') {
         return None;
     }
@@ -1473,7 +1475,8 @@ fn native_file_path(
     if !package_internal_name.is_empty() && bytes == package_internal_name {
         return Some(package_path.to_path_buf());
     }
-    let path = std::str::from_utf8(bytes).ok().map(Path::new)?;
+    let text = guest_path_text(bytes)?;
+    let path = Path::new(text.as_ref());
     if path.components().count() == 1 && package_path.file_name() == Some(path.as_os_str()) {
         return Some(package_path.to_path_buf());
     }

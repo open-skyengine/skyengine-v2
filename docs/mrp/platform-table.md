@@ -207,6 +207,10 @@ module 的 tracked allocation 内、精度 ≤ 18 时生效）。
 `mr_info` 返回 `1` 表示文件、`2` 表示目录、`8` 表示路径不存在或文件类型无效；
 无法安全解析的 guest 路径返回 `MR_FAILED`。
 
+guest 文件路径按 GBK 编码解释（同时兼容宿主侧传入的 UTF-8），`mr_findGetNext`
+也以 GBK 返回目录项名称，因此枚举得到的非 ASCII 名称可以原样传回 `mr_info`、
+`mr_open` 等文件 API。
+
 基线 headless profile 支持 `mr_playSound(type, data, len, looped)` 的内存 MIDI
 （类型 `0`）和 MP3（类型 `2`）形式，其中 `data` 和 `len` 必须指向非空的有效
 guest 缓冲区；`looped` 为 `0` 时单次播放，为 `1` 或有符号值 `-1`

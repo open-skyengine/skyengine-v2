@@ -422,6 +422,59 @@ fn resolves_device_files_inside_the_mythroad_directory() {
 }
 
 #[test]
+fn decodes_gbk_guest_paths_to_host_file_names() {
+    // "中文目录\中文.mrp" as passed by MRP apps.
+    let path = b"\xd6\xd0\xce\xc4\xc4\xbf\xc2\xbc\\\xd6\xd0\xce\xc4.mrp";
+    assert_eq!(
+        safe_work_path(Path::new("device"), path),
+        Some(PathBuf::from("device/mythroad/中文目录/中文.mrp"))
+    );
+    assert_eq!(
+        native_file_path(
+            Path::new("device"),
+            Path::new("device/mythroad/app.mrp"),
+            b"installed.mrp",
+            path,
+        ),
+        Some(PathBuf::from("device/mythroad/中文目录/中文.mrp"))
+    );
+    assert_eq!(
+        safe_work_path(Path::new("device"), "中文.mrp".as_bytes()),
+        Some(PathBuf::from("device/mythroad/中文.mrp"))
+    );
+    assert_eq!(safe_work_path(Path::new("device"), b"\xd6\xd0\xff"), None);
+}
+
+#[test]
+fn file_info_accepts_gbk_names_returned_by_find() {
+    let root = native_file_test_root("gbk-find-info");
+    fs::create_dir_all(root.join("mythroad/中文目录")).unwrap();
+    fs::write(root.join("mythroad/中文.mrp"), b"").unwrap();
+
+    let mut host = test_host();
+    host.work_dir = root.clone();
+    let mut services = test_services(&mut host);
+    let (handle, first) = services.find_start(b"").unwrap().unwrap();
+    let mut names = vec![first];
+    while let Some(name) = services.find_next(handle).unwrap() {
+        names.push(name);
+    }
+    assert!(services.find_stop(handle).unwrap());
+
+    assert_eq!(
+        names,
+        vec![
+            b"\xd6\xd0\xce\xc4.mrp".to_vec(),
+            b"\xd6\xd0\xce\xc4\xc4\xbf\xc2\xbc".to_vec()
+        ]
+    );
+    assert_eq!(services.file_info(&names[0]).unwrap(), 1);
+    assert_eq!(services.file_info(&names[1]).unwrap(), 2);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn read_create_mode_opens_an_existing_file_at_byte_zero() {
     let root = native_file_test_root("read-create-existing");
     let path = root.join("mythroad/gsha/global");
