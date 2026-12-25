@@ -172,6 +172,9 @@ impl ArmCpu {
             self.set_pc(target);
             return Ok(());
         }
+        if instruction & 0x0fff_0ff0 == 0x016f_0f10 {
+            return self.count_leading_zeros(instruction, address);
+        }
         if instruction & 0x0ff0_0090 == 0x0100_0080 {
             return self.signed_halfword_multiply(instruction, address, true);
         }
@@ -359,6 +362,18 @@ impl ArmCpu {
             self.negative = result & 0x8000_0000 != 0;
             self.zero = result == 0;
         }
+        Ok(())
+    }
+
+    fn count_leading_zeros(&mut self, instruction: u32, address: u32) -> Result<()> {
+        let rd = ((instruction >> 12) & 0xf) as usize;
+        let rm = (instruction & 0xf) as usize;
+        if rd == 15 || rm == 15 {
+            return Err(Error::ArmFault(format!(
+                "count leading zeros uses PC at {address:#010x}"
+            )));
+        }
+        self.registers[rd] = self.registers[rm].leading_zeros();
         Ok(())
     }
 

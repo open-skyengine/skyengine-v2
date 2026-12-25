@@ -101,6 +101,28 @@ fn long_multiply_supports_signed_results_and_accumulation() {
 }
 
 #[test]
+fn count_leading_zeros_writes_the_destination_and_keeps_flags() {
+    let mut memory = code_memory(&[
+        0xe150_0000, // cmp r0, r0
+        0xe16f_6f12, // clz r6, r2
+        0xe16f_2f12, // clz r2, r2
+        0xe16f_1f13, // clz r1, r3
+        0x116f_1f12, // clzne r1, r2
+    ]);
+    let mut cpu = ArmCpu::new();
+    cpu.set_pc(0x1000);
+    cpu.set_register(2, 0x0010_0000);
+    for _ in 0..5 {
+        cpu.step(&mut memory).unwrap();
+    }
+    assert_eq!(cpu.register(6), 11);
+    assert_eq!(cpu.register(2), 11);
+    assert_eq!(cpu.register(1), 32);
+    assert!(cpu.zero);
+    assert!(cpu.carry);
+}
+
+#[test]
 fn signed_halfword_multiply_selects_each_half_and_accumulates() {
     let mut memory = code_memory(&[
         0xe160_0584, // smulbb r0, r4, r5
