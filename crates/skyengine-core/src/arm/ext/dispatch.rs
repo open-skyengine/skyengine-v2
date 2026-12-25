@@ -264,9 +264,9 @@ impl ExtRuntime {
                 // Optional platform service initialization. The caller continues its
                 // normal startup without the service unless the result is zero.
                 (2_500, 0) => cpu.set_register(0, u32::MAX),
-                // Optional features listed on a device information page, which shows
+                // Optional features listed on device information pages, which show
                 // them as unsupported when the probe reports -1.
-                (1_114, 0) | (1_391, 203_103) => cpu.set_register(0, u32::MAX),
+                (1_114, 0) | (1_391, 0 | 203_103) => cpu.set_register(0, u32::MAX),
                 // The network-state notification uses 1 for the normal profile;
                 // callers branch away from startup unless they receive 1 or 1000.
                 (1_020, 0) => cpu.set_register(0, 1),

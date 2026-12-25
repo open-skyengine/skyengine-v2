@@ -2501,7 +2501,13 @@ fn startup_capability_probes_report_unavailable() {
     let mut runtime =
         ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
     let mut cpu = ArmCpu::new();
-    for (command, argument) in [(1_105, 0), (2_500, 0), (1_114, 0), (1_391, 203_103)] {
+    for (command, argument) in [
+        (1_105, 0),
+        (2_500, 0),
+        (1_114, 0),
+        (1_391, 0),
+        (1_391, 203_103),
+    ] {
         cpu.set_register(0, command);
         cpu.set_register(1, argument);
         runtime
