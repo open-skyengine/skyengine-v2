@@ -284,6 +284,7 @@ impl ExtRuntime {
                 continue;
             }
             let argument = next_argument(&self.memory)?;
+            let mut finite_float = false;
             let (mut field, numeric_prefix_len) = match specifier {
                 b's' => {
                     let mut value = self.read_c_string(GuestAddr(argument), 1024 * 1024)?;
@@ -331,6 +332,41 @@ impl ExtRuntime {
                     (field, prefix.len())
                 }
                 b'p' => (format!("0x{argument:08x}").into_bytes(), 2),
+                b'f' | b'F' => {
+                    // ADS-built extensions use ATPCS: a variadic double takes the
+                    // next two argument words, low word first, with no alignment.
+                    let high = next_argument(&self.memory)?;
+                    let value = f64::from_bits((u64::from(high) << 32) | u64::from(argument));
+                    let sign = if value.is_sign_negative() {
+                        b"-".as_slice()
+                    } else if show_sign {
+                        b"+".as_slice()
+                    } else if space_sign {
+                        b" ".as_slice()
+                    } else {
+                        b"".as_slice()
+                    };
+                    let mut field = sign.to_vec();
+                    finite_float = value.is_finite();
+                    let digits = if value.is_nan() {
+                        "nan".to_owned()
+                    } else if value.is_infinite() {
+                        "inf".to_owned()
+                    } else {
+                        let precision = precision.unwrap_or(6);
+                        let mut digits = format!("{:.precision$}", value.abs());
+                        if alternate && precision == 0 {
+                            digits.push('.');
+                        }
+                        digits
+                    };
+                    if specifier == b'F' {
+                        field.extend_from_slice(digits.to_ascii_uppercase().as_bytes());
+                    } else {
+                        field.extend_from_slice(digits.as_bytes());
+                    }
+                    (field, sign.len())
+                }
                 other => {
                     return Err(Error::Abi(format!(
                         "unsupported sprintf specifier {:?}",
@@ -343,8 +379,9 @@ impl ExtRuntime {
                 if left_aligned {
                     field.extend(std::iter::repeat_n(b' ', padding));
                 } else if zero_padded
-                    && precision.is_none()
-                    && matches!(specifier, b'd' | b'i' | b'u' | b'x' | b'X' | b'p')
+                    && ((precision.is_none()
+                        && matches!(specifier, b'd' | b'i' | b'u' | b'x' | b'X' | b'p'))
+                        || finite_float)
                 {
                     field.splice(
                         numeric_prefix_len..numeric_prefix_len,

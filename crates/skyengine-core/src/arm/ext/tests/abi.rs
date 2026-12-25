@@ -238,6 +238,65 @@ fn strncmp_compares_a_bounded_prefix_without_requiring_a_nul() {
 }
 
 #[test]
+fn sprintf_formats_atpcs_doubles_from_unaligned_argument_words() {
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let output = runtime.allocate(64, 1).unwrap();
+    let format = runtime.allocate(32, 1).unwrap();
+    let unit = runtime.allocate(4, 1).unwrap();
+    let stack = runtime.allocate(16, 4).unwrap();
+    runtime.memory.write(unit, b"K\0").unwrap();
+    let mut cpu = ArmCpu::new();
+    let mut sprintf = |runtime: &mut ExtRuntime, text: &[u8], words: &[u32]| {
+        runtime.memory.write(format, text).unwrap();
+        runtime
+            .memory
+            .write_u8(format.checked_add(text.len() as u32).unwrap(), 0)
+            .unwrap();
+        for (index, word) in words.iter().skip(2).enumerate() {
+            runtime
+                .memory
+                .write_u32(stack.checked_add(index as u32 * 4).unwrap(), *word)
+                .unwrap();
+        }
+        cpu.set_register(0, output.0);
+        cpu.set_register(1, format.0);
+        cpu.set_register(2, words[0]);
+        cpu.set_register(3, words[1]);
+        cpu.set_register(13, stack.0);
+        runtime.dispatch_libc(17, 0, &mut cpu).unwrap();
+        runtime
+            .memory
+            .read(output, cpu.register(0) as usize)
+            .unwrap()
+    };
+    let words = |value: f64| [value.to_bits() as u32, (value.to_bits() >> 32) as u32];
+
+    // RX管理器 formats file sizes as "%.2f%s" with the double in r2/r3.
+    let [low, high] = words(97.4296875);
+    assert_eq!(
+        sprintf(&mut runtime, b"%.2f%s", &[low, high, unit.0]),
+        b"97.43K"
+    );
+    // A preceding integer leaves the double split across r3 and the stack.
+    assert_eq!(
+        sprintf(&mut runtime, b"%d:%f", &[7, low, high]),
+        b"7:97.429688"
+    );
+    let [low, high] = words(-1.5);
+    assert_eq!(
+        sprintf(&mut runtime, b"[%08.2f]", &[low, high]),
+        b"[-0001.50]"
+    );
+    let [low, high] = words(2.0);
+    assert_eq!(
+        sprintf(&mut runtime, b"[%-6.1f]", &[low, high]),
+        b"[2.0   ]"
+    );
+    assert_eq!(sprintf(&mut runtime, b"[%+.0f]", &[low, high]), b"[+2]");
+}
+
+#[test]
 fn platform_strlen_treats_a_null_optional_string_as_empty() {
     let mut runtime =
         ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
