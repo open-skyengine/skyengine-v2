@@ -2442,6 +2442,12 @@ fn unavailable_platform_extension_clears_its_output_fields() {
         .unwrap();
     assert_eq!(cpu.register(0) as i32, -1);
 
+    cpu.set_register(0, 0x0009_0005);
+    runtime
+        .dispatch(38, 0, &mut cpu, &mut StubServices)
+        .unwrap();
+    assert_eq!(cpu.register(0) as i32, -1);
+
     let event = runtime.allocate(35, 1).unwrap();
     cpu.set_register(0, 0x0009_0004);
     cpu.set_register(1, event.0);
@@ -2450,6 +2456,40 @@ fn unavailable_platform_extension_clears_its_output_fields() {
         .dispatch(38, 0, &mut cpu, &mut StubServices)
         .unwrap();
     assert_eq!(cpu.register(0) as i32, -1);
+}
+
+#[test]
+fn netcfg_network_preference_query_keeps_caller_defaults() {
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let record = runtime.allocate(8, 4).unwrap();
+    let stack = runtime.allocate(8, 4).unwrap();
+    runtime.memory.write(record, &[0; 8]).unwrap();
+    runtime.memory.write(stack, &[0; 8]).unwrap();
+
+    let mut cpu = ArmCpu::new();
+    cpu.set_register(0, 0x0009_0007);
+    cpu.set_register(1, record.0);
+    cpu.set_register(2, 8);
+    cpu.set_register(3, 0);
+    cpu.set_register(13, stack.0);
+    runtime
+        .dispatch(38, 0, &mut cpu, &mut StubServices)
+        .unwrap();
+    assert_eq!(cpu.register(0) as i32, -1);
+    assert_eq!(runtime.memory.read(record, 8).unwrap(), vec![0; 8]);
+
+    // Other record sizes are not part of the verified form.
+    cpu.set_register(0, 0x0009_0007);
+    cpu.set_register(2, 4);
+    let error = runtime
+        .dispatch(38, 0, &mut cpu, &mut StubServices)
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("unsupported platform slot 38 command 589831")
+    );
 }
 
 #[test]

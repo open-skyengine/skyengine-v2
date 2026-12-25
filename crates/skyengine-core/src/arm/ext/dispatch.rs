@@ -518,10 +518,22 @@ impl ExtRuntime {
                 2_011 if cpu.register(1) == 0 && cpu.register(2) == 0 && cpu.register(3) == 0 => {
                     cpu.set_register(0, 0)
                 }
-                // Optional vendor capability probe. The baseline headless profile
-                // does not provide it, so report the ABI failure value.
-                0x0009_0003
+                // Optional vendor capability probes: 0x90003 is the netcfg WLAN
+                // hardware probe and 0x90005 its device-UI probe. The baseline
+                // headless profile provides neither, so report the ABI failure value.
+                0x0009_0003 | 0x0009_0005
                     if cpu.register(1) == 0 && cpu.register(2) == 0 && cpu.register(3) == 0 =>
+                {
+                    cpu.set_register(0, u32::MAX)
+                }
+                // Optional netcfg network preference query. The caller passes a
+                // zeroed 8-byte {WLAN first, SIM card} record and keeps its defaults
+                // on failure, so the record is left untouched.
+                0x0009_0007
+                    if cpu.register(1) != 0
+                        && cpu.register(2) == 8
+                        && cpu.register(3) == 0
+                        && self.memory.read_u32(GuestAddr(cpu.register(13)))? == 0 =>
                 {
                     cpu.set_register(0, u32::MAX)
                 }
