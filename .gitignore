@@ -4,3 +4,4 @@ target
 SDL2.*
 mythroad
 /.e2e-logs/
+/temp/

@@ -175,6 +175,12 @@ impl ArmCpu {
         if instruction & 0x0fff_0ff0 == 0x016f_0f10 {
             return self.count_leading_zeros(instruction, address);
         }
+        // MCR p15, 0, Rd, c7, CRm, opc2: cache and write-buffer maintenance.
+        // Instruction fetches read guest memory directly, so there is no cache
+        // state to clean or invalidate after code is loaded or relocated.
+        if instruction & 0x0fff_0f10 == 0x0e07_0f10 {
+            return Ok(());
+        }
         if instruction & 0x0ff0_0090 == 0x0100_0080 {
             return self.signed_halfword_multiply(instruction, address, true);
         }

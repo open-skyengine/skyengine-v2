@@ -123,6 +123,28 @@ fn count_leading_zeros_writes_the_destination_and_keeps_flags() {
 }
 
 #[test]
+fn cp15_cache_maintenance_is_a_no_op_and_other_coprocessor_writes_fault() {
+    let mut memory = code_memory(&[
+        0xe3a0_0000, // mov r0, #0
+        0xee07_0f15, // mcr p15, 0, r0, c7, c5, 0 (invalidate I-cache)
+        0xee07_0f9a, // mcr p15, 0, r0, c7, c10, 4 (drain write buffer)
+        0xee01_0f10, // mcr p15, 0, r0, c1, c0, 0 (control register)
+    ]);
+    let mut cpu = ArmCpu::new();
+    cpu.set_pc(0x1000);
+    for _ in 0..3 {
+        cpu.step(&mut memory).unwrap();
+    }
+    assert_eq!(cpu.pc(), GuestAddr(0x100c));
+    assert_eq!(cpu.register(0), 0);
+
+    assert!(matches!(
+        cpu.step(&mut memory),
+        Err(Error::ArmFault(message)) if message.contains("unsupported A32 instruction")
+    ));
+}
+
+#[test]
 fn signed_halfword_multiply_selects_each_half_and_accumulates() {
     let mut memory = code_memory(&[
         0xe160_0584, // smulbb r0, r4, r5
