@@ -129,8 +129,10 @@ mrc_exitApp()
 
 宿主收到按键、触摸、菜单、网络或系统消息后，将其规范化为 MRP 事件，再通过 MR 层或 helper code 1 送给应用。计时器到期通常通过 helper code 2 分发。网络、DNS、编辑框和短信等平台操作可能先返回等待状态，稍后再产生事件或回调，因此运行时不能假设平台调用都同步完成。
 
-应用发布 restart 时，宿主只在应用状态和 callback 都完整提交，并且当前
-`dealevent`、计时器或 native callback 已返回后的调度边界处理请求。宿主先验证目标并
+应用发布 restart 时，宿主只在应用状态进入 restart pending，且 target 包和入口完整
+提交后，在当前 `dealevent`、计时器或 native callback 已返回的调度边界处理请求。
+外层包装模块可能在嵌套模块提交请求后刷新生命周期 callback 名称，因此宿主以应用
+状态和目标包/入口判断请求，不能要求 callback 名称保持不变。宿主先验证目标并
 捕获平台会话状态，再确认请求，随后销毁旧应用的 MR 帧、ARM/EXT 状态、计时器、句柄
 和回调，并冷启动目标入口。返回父应用走同一条应用替换路径，不恢复旧 ARM PC、MR
 CALL/pcall/tail-call 帧，也不调用 guest 的 `resume`；同一应用的系统 pause/resume 是

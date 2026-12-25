@@ -5145,6 +5145,52 @@ fn exposes_a_checked_restart_lifecycle_request() {
 }
 
 #[test]
+fn restart_request_survives_a_wrapper_refreshing_the_callback_name() {
+    let mut runtime = ExtRuntime::new(
+        240,
+        320,
+        b"parent.mrp",
+        b"start.mr",
+        DEFAULT_HEAP_LEN as u32,
+    )
+    .unwrap();
+    let restart = runtime.allocate(8, 4).unwrap();
+    runtime.memory.write(restart, b"restart\0").unwrap();
+    runtime
+        .memory
+        .write_u32(LIFECYCLE_CALLBACK_DATA, restart.0)
+        .unwrap();
+    write_platform_string(
+        &mut runtime.memory,
+        PACKAGE_NAME_DATA,
+        b"plugin240320/cookie.mrp",
+    )
+    .unwrap();
+    write_platform_string(&mut runtime.memory, START_NAME_DATA, b"logo.ext").unwrap();
+    runtime
+        .memory
+        .write_u32(APPLICATION_STATE_DATA, APPLICATION_STATE_RESTART_PENDING)
+        .unwrap();
+
+    // The outer wrapper refreshes the lifecycle callback name after the nested
+    // module has already committed the restart request.
+    let dealtimer = runtime.allocate(10, 4).unwrap();
+    runtime.memory.write(dealtimer, b"dealtimer\0").unwrap();
+    runtime
+        .memory
+        .write_u32(LIFECYCLE_CALLBACK_DATA, dealtimer.0)
+        .unwrap();
+
+    assert_eq!(
+        runtime.lifecycle_request().unwrap(),
+        Some(ExtLifecycleRequest::Restart {
+            package: b"plugin240320/cookie.mrp".to_vec(),
+            entry: b"logo.ext".to_vec(),
+        })
+    );
+}
+
+#[test]
 fn exposes_the_configured_heap_to_the_guest() {
     let heap_len = 2 * 1024 * 1024;
     let runtime = ExtRuntime::new(240, 320, b"test.mrp", b"start.mr", heap_len).unwrap();

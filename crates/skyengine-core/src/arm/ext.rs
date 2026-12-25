@@ -251,7 +251,6 @@ pub(crate) enum NativeExtensionProfile {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ExtLifecycleState {
     pub application: u32,
-    pub callback: Vec<u8>,
     pub package: Vec<u8>,
     pub entry: Vec<u8>,
 }
@@ -2076,13 +2075,13 @@ impl ExtRuntime {
         if self.exit_requested {
             return Ok(Some(ExtLifecycleRequest::Exit));
         }
-        if self.memory.read_u32(APPLICATION_STATE_DATA)? != APPLICATION_STATE_RESTART_PENDING {
-            return Ok(None);
-        }
         let state = self.lifecycle_state()?;
-        if state.callback != b"restart" {
+        if state.application != APPLICATION_STATE_RESTART_PENDING {
             return Ok(None);
         }
+        // The wrapper that owns the nested EXT may refresh the lifecycle callback
+        // name after the nested module committed a restart request, so only the
+        // pending application state and the target package/entry identify it.
         if state.package.is_empty() || state.entry.is_empty() {
             return Err(Error::Abi(format!(
                 "restart request has empty package or entry (application state {})",
@@ -2391,14 +2390,8 @@ impl ExtRuntime {
                 self.read_c_string(GuestAddr(address), 1024)
             }
         };
-        let callback = self.memory.read_u32(LIFECYCLE_CALLBACK_DATA)?;
         Ok(ExtLifecycleState {
             application: self.memory.read_u32(APPLICATION_STATE_DATA)?,
-            callback: if callback == 0 {
-                Vec::new()
-            } else {
-                self.read_c_string(GuestAddr(callback), 256)?
-            },
             package: read_slot_string(100)?,
             entry: read_slot_string(101)?,
         })
