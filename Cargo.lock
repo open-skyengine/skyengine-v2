@@ -210,11 +210,11 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "skydbg"
-version = "0.1.4"
+version = "0.1.5"
 
 [[package]]
 name = "skyengine"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde_json",
  "skyengine-core",
@@ -223,14 +223,14 @@ dependencies = [
 
 [[package]]
 name = "skyengine-arm"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "skyengine-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "encoding_rs",
  "flate2",
@@ -245,14 +245,14 @@ dependencies = [
 
 [[package]]
 name = "skyengine-ffi"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "skyengine-core",
 ]
 
 [[package]]
 name = "skyengine-sdl"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "sdl2",
  "skyengine-core",
