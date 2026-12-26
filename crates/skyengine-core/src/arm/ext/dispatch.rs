@@ -877,11 +877,18 @@ impl ExtRuntime {
                 cpu.set_register(0, if succeeded { 0 } else { u32::MAX });
             }
             80 => {
+                // mr_screeninfo is { uint32 width, height, bit }. Guests pack
+                // colors according to `bit`, so leaving it unset makes RGB
+                // conversion yield 0 and text becomes invisible on black.
                 let info = GuestAddr(cpu.register(0));
-                let width = self.memory.read_u32(data_slot_address(92))?;
-                let height = self.memory.read_u32(data_slot_address(93))?;
-                self.memory.write_u32(info, width)?;
-                self.memory.write_u32(info.checked_add(4)?, height)?;
+                if info.0 != 0 {
+                    let width = self.memory.read_u32(data_slot_address(92))?;
+                    let height = self.memory.read_u32(data_slot_address(93))?;
+                    let bit_depth = self.memory.read_u32(data_slot_address(94))?;
+                    self.memory.write_u32(info, width)?;
+                    self.memory.write_u32(info.checked_add(4)?, height)?;
+                    self.memory.write_u32(info.checked_add(8)?, bit_depth)?;
+                }
                 cpu.set_register(0, 0);
             }
             81 => {

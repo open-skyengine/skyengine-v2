@@ -215,6 +215,74 @@ fn rectangle_trap_draws_into_the_physical_screen_buffer() {
 }
 
 #[test]
+fn screen_info_trap_fills_width_height_and_bit_depth() {
+    let mut runtime =
+        ExtRuntime::new(240, 320, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    // Guests zero the struct and then rely on every field; a stale `bit` of 0
+    // makes their RGB packing return black.
+    let info = runtime.allocate(16, 4).unwrap();
+    for index in 0..4 {
+        runtime
+            .memory
+            .write_u32(info.checked_add(index * 4).unwrap(), 0xdead_beef)
+            .unwrap();
+    }
+    let mut cpu = ArmCpu::new();
+    cpu.set_register(0, info.0);
+
+    runtime
+        .dispatch(80, 0, &mut cpu, &mut StubServices)
+        .unwrap();
+
+    let fields: Vec<u32> = (0..4)
+        .map(|index| {
+            runtime
+                .memory
+                .read_u32(info.checked_add(index * 4).unwrap())
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(fields, [240, 320, 16, 0xdead_beef]);
+    assert_eq!(cpu.register(0), 0);
+}
+
+#[test]
+fn screen_info_trap_reports_the_current_bit_depth_slot() {
+    let mut runtime =
+        ExtRuntime::new(240, 320, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    runtime.memory.write_u32(data_slot_address(94), 32).unwrap();
+    let info = runtime.allocate(12, 4).unwrap();
+    let mut cpu = ArmCpu::new();
+    cpu.set_register(0, info.0);
+
+    runtime
+        .dispatch(80, 0, &mut cpu, &mut StubServices)
+        .unwrap();
+
+    assert_eq!(
+        runtime
+            .memory
+            .read_u32(info.checked_add(8).unwrap())
+            .unwrap(),
+        32
+    );
+}
+
+#[test]
+fn screen_info_trap_accepts_a_null_output() {
+    let mut runtime =
+        ExtRuntime::new(240, 320, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let mut cpu = ArmCpu::new();
+    cpu.set_register(0, 0);
+
+    runtime
+        .dispatch(80, 0, &mut cpu, &mut StubServices)
+        .unwrap();
+
+    assert_eq!(cpu.register(0), 0);
+}
+
+#[test]
 fn strncmp_compares_a_bounded_prefix_without_requiring_a_nul() {
     let mut runtime =
         ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();

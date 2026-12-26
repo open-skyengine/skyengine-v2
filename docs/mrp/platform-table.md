@@ -285,6 +285,12 @@ UI 句柄和 socket 都是 guest ABI 整数，不应与宿主原生句柄直接�
 宿主原生窗口；`mr_winRelease` 只释放同一模块持有的精确句柄。窗口与菜单、对话框和
 文本查看器共享 64 个 live UI 句柄上限，应用替换或模块初始化回滚会清理相应句柄。
 
+`mr_getScreenInfo` 填写 `mr_screeninfo { uint32 width; uint32 height; uint32 bit; }`
+的全部三个字段，分别取自槽 92、93、94，输出指针为 NULL 时不写入，返回 `MR_SUCCESS`。
+`bit` 不可省略：guest 常在启动时缓存该结构，并按 `bit` 选择 RGB565 或 RGB888 打包颜色，
+位深未知时打包结果为 0。`cf_v1026.mrp`（穿越火线）若读到 `bit = 0`，“是否开启音乐？”
+对话框的文字和软键栏都会画成黑色，表现为过 logo 后黑屏。
+
 ## 共享运行时数据（槽 91-112）
 
 | 槽 | 种类 | ABI 名称 | 作用 | 版本 |
