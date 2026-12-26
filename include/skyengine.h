@@ -69,6 +69,10 @@ SKYENGINE_EXPORT int32_t skyengine_api_motion(int32_t x, int32_t y, int32_t z);
 SKYENGINE_EXPORT int32_t skyengine_api_motion_active(void);
 /* Consumes and returns a pending vibration duration in milliseconds, or 0 if none. */
 SKYENGINE_EXPORT int32_t skyengine_api_take_shake(void);
+/* Returns the MRPs that the application has run or read since the last start, one
+ * absolute path per line, starting with the started MRP. After a failed start, lists
+ * those opened before the failure. The pointer remains valid until the next call. */
+SKYENGINE_EXPORT const char *skyengine_api_get_packages(void);
 
 /// Returns a UTF-8 description of the most recent bridge error.
 /// The pointer remains valid until the next SkyEngine API call on this process.

@@ -34,4 +34,5 @@ EXPORTS
   skyengine_api_motion
   skyengine_api_motion_active
   skyengine_api_take_shake
+  skyengine_api_get_packages
   skyengine_api_last_error

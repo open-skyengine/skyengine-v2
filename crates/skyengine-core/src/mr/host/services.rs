@@ -16,6 +16,7 @@ pub(super) struct PackageServices<'a> {
     pub(super) framebuffer: &'a mut Framebuffer,
     pub(super) display: &'a mut dyn PlatformDisplay,
     pub(super) audio: &'a mut dyn PlatformAudio,
+    pub(super) opened_packages: &'a mut Vec<PathBuf>,
 }
 
 impl PackageServices<'_> {
@@ -285,7 +286,11 @@ impl NativeServices for PackageServices<'_> {
             let Some(path) = self.file_path(package_name) else {
                 return Ok(None);
             };
-            nested_package = match Package::open(path, self.package.limits().clone()) {
+            nested_package = match open_related_package(
+                self.opened_packages,
+                path,
+                self.package.limits().clone(),
+            ) {
                 Ok(package) => package,
                 Err(crate::Error::Io { source, .. })
                     if source.kind() == std::io::ErrorKind::NotFound =>

@@ -58,6 +58,9 @@ struct Engine {
     exposed_rgb565: Box<[u16]>,
     exposed_rgba: Box<[u8]>,
     exposed_edit_text: CString,
+    exposed_packages: CString,
+    /// The MRPs opened by a start that failed, which leaves no worker behind.
+    failed_start_packages: Vec<PathBuf>,
     last_error: CString,
 }
 
@@ -69,6 +72,8 @@ impl Default for Engine {
             exposed_rgb565: Box::new([]),
             exposed_rgba: Box::new([]),
             exposed_edit_text: empty_c_string(),
+            exposed_packages: empty_c_string(),
+            failed_start_packages: Vec::new(),
             last_error: empty_c_string(),
         }
     }
@@ -106,6 +111,7 @@ impl Shared {
                 motion_active: false,
                 pending_shake_ms: None,
                 edit_text: None,
+                packages: Vec::new(),
                 last_error: None,
             }),
             wake: Condvar::new(),
@@ -169,6 +175,7 @@ struct SharedState {
     motion_active: bool,
     pending_shake_ms: Option<u32>,
     edit_text: Option<String>,
+    packages: Vec<PathBuf>,
     last_error: Option<String>,
 }
 
@@ -397,7 +404,9 @@ fn worker_main(
             return;
         }
     };
-    if let Err(error) = runtime.start() {
+    let start = runtime.start();
+    update_packages(&shared, &runtime);
+    if let Err(error) = start {
         let message = error.to_string();
         lock(&shared.state).last_error = Some(message.clone());
         let _ = startup.send(Err(message));
@@ -433,7 +442,9 @@ fn worker_main(
             }
         }
 
-        if let Err(error) = runtime.tick() {
+        let tick = runtime.tick();
+        update_packages(&shared, &runtime);
+        if let Err(error) = tick {
             lock(&shared.state).last_error = Some(error.to_string());
             runtime.stop();
             break;
@@ -460,6 +471,15 @@ fn worker_main(
     state.pending_shake_ms = None;
     state.edit_text = None;
     shared.wake.notify_all();
+}
+
+/// Packages are only ever added, so a changed length means a changed list.
+fn update_packages(shared: &Shared, runtime: &Runtime) {
+    let packages = runtime.opened_packages();
+    let mut state = lock(&shared.state);
+    if state.packages.len() != packages.len() {
+        state.packages = packages.to_vec();
+    }
 }
 
 fn spawn_worker(config: EngineConfig, app_path: PathBuf, entry: Vec<u8>) -> Result<Worker, String> {
@@ -503,17 +523,15 @@ fn spawn_worker(config: EngineConfig, app_path: PathBuf, entry: Vec<u8>) -> Resu
         })
         .map_err(|error| format!("failed to create SkyEngine runtime thread: {error}"))?;
 
-    match startup_receiver.recv() {
-        Ok(Ok(())) => Ok(Worker { shared, thread }),
-        Ok(Err(error)) => {
-            let _ = thread.join();
-            Err(error)
-        }
-        Err(_) => {
-            let _ = thread.join();
-            Err("SkyEngine runtime thread exited before startup completed".into())
-        }
-    }
+    let error = match startup_receiver.recv() {
+        Ok(Ok(())) => return Ok(Worker { shared, thread }),
+        Ok(Err(error)) => error,
+        Err(_) => "SkyEngine runtime thread exited before startup completed".into(),
+    };
+    let _ = thread.join();
+    let packages = std::mem::take(&mut lock(&shared.state).packages);
+    lock(&ENGINE).failed_start_packages = packages;
+    Err(error)
 }
 
 fn stop_worker() {
@@ -697,7 +715,7 @@ pub unsafe extern "C" fn skyengine_api_start(
         // SAFETY: See the argument contract above.
         let entry_override = unsafe { optional_string(entry_override, "entry override") }?;
         let (config, app_path) = {
-            let engine = lock(&ENGINE);
+            let mut engine = lock(&ENGINE);
             if !engine.config.initialized {
                 return Err("SkyEngine must be initialized before start".into());
             }
@@ -710,6 +728,7 @@ pub unsafe extern "C" fn skyengine_api_start(
             } else {
                 engine.config.work_dir.join(path)
             };
+            engine.failed_start_packages.clear();
             (engine.config.clone(), path)
         };
         let entry = entry_override
@@ -1073,6 +1092,27 @@ pub extern "C" fn skyengine_api_take_shake() -> i32 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn skyengine_api_get_packages() -> *const c_char {
+    match catch_unwind(AssertUnwindSafe(|| {
+        let mut engine = lock(&ENGINE);
+        let packages = match engine.worker.as_ref() {
+            Some(worker) => lock(&worker.shared.state).packages.clone(),
+            None => engine.failed_start_packages.clone(),
+        };
+        let value = packages
+            .iter()
+            .map(|path| path.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("\n");
+        engine.exposed_packages = safe_c_string(&value);
+        engine.exposed_packages.as_ptr()
+    })) {
+        Ok(pointer) => pointer,
+        Err(_) => ptr::null(),
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn skyengine_api_last_error() -> *const c_char {
     match catch_unwind(AssertUnwindSafe(|| {
         let mut engine = lock(&ENGINE);
@@ -1263,6 +1303,12 @@ mod tests {
             unsafe { CStr::from_ptr(skyengine_api_last_error()) }.to_string_lossy()
         );
         assert_eq!(skyengine_api_is_running(), 1);
+        // SAFETY: The API returns a NUL-terminated string.
+        let packages = unsafe { CStr::from_ptr(skyengine_api_get_packages()) }.to_string_lossy();
+        assert_eq!(
+            packages.lines().next(),
+            Some(&*fixture_root.join("mythroad/dsm_gm.mrp").to_string_lossy())
+        );
         assert_eq!(skyengine_api_pause(), 0);
         assert_eq!(skyengine_api_resume(), 0);
         assert_eq!(skyengine_api_event(12, 120, 160), 0);

@@ -96,6 +96,10 @@ impl MrVm {
         self.host.motion_active()
     }
 
+    pub fn opened_packages(&self) -> &[std::path::PathBuf] {
+        self.host.opened_packages()
+    }
+
     pub(crate) fn stop_audio(&mut self) {
         self.host.stop_audio();
     }

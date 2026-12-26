@@ -137,6 +137,7 @@ fn test_services(host: &mut MrHost) -> services::PackageServices<'_> {
         framebuffer: &mut host.framebuffer,
         display: host.display.as_mut(),
         audio: host.audio.as_mut(),
+        opened_packages: &mut host.opened_packages,
     }
 }
 
@@ -902,6 +903,65 @@ fn prepare_restart_honors_an_explicit_path_when_the_parent_has_the_same_identity
 }
 
 #[test]
+fn opened_packages_lists_every_mrp_that_the_application_opened() {
+    let root = native_file_test_root("opened-packages");
+    let mythroad = root.join("mythroad");
+    fs::create_dir_all(&mythroad).unwrap();
+    let image = [b"MRPGCMAP".as_slice(), &0xe12f_ff1e_u32.to_le_bytes()].concat();
+    let main_path = mythroad.join("main.mrp");
+    let child_path = mythroad.join("child.mrp");
+    let pack_path = mythroad.join("pack.mrp");
+    let data_path = mythroad.join("data.mrp");
+    write_test_package(&main_path, b"main.mrp", &[(b"start.mr", &image)]);
+    write_test_package(&child_path, b"child.mrp", &[(b"start.mr", &image)]);
+    write_test_package(&pack_path, b"pack.mrp", &[(b"a.bmp", b"a")]);
+    write_test_package(&data_path, b"data.mrp", &[(b"b.dat", b"b")]);
+    let limits = crate::ResourceLimits::default();
+    let package = Arc::new(Package::open(&main_path, limits.clone()).unwrap());
+    let mut host = MrHost::new(
+        package,
+        Framebuffer::new(240, 320).unwrap(),
+        Box::new(TestDisplay),
+        Box::new(crate::SilentAudio),
+        MrHostConfig {
+            work_dir: root.clone(),
+            font: Arc::from(&b""[..]),
+            memory_limit: 2 * 1024 * 1024,
+            dns_mappings: Vec::<DnsMapping>::new().into(),
+            device_date: crate::DeviceDate::default(),
+            wap_proxy_endpoint: None,
+        },
+    );
+
+    assert!(host.load_pack(Some(b"mythroad/pack.mrp")).unwrap());
+    assert!(!host.load_pack(Some(b"mythroad/missing.mrp")).unwrap());
+    assert_eq!(
+        test_services(&mut host)
+            .read_package_file(b"mythroad/data.mrp", b"b.dat")
+            .unwrap(),
+        Some(b"b".to_vec())
+    );
+    test_services(&mut host)
+        .read_package_file(b"mythroad/data.mrp", b"b.dat")
+        .unwrap();
+    let prepared = host
+        .prepare_restart(b"mythroad/child.mrp", b"start.mr", &limits)
+        .unwrap();
+    host.commit_application(prepared);
+    assert!(
+        host.prepare_restart(b"mythroad/main.mrp", b"start.mr", &limits)
+            .is_ok()
+    );
+
+    assert_eq!(
+        host.opened_packages(),
+        [main_path, pack_path, data_path, child_path]
+    );
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn application_replacement_is_cold_and_carries_the_latest_session_parameter() {
     let fixture_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/fixtures");
     let parent_path = fixture_root.join("cookie_v6110.mrp");
@@ -1069,7 +1129,7 @@ fn restart_rejects_a_symlink_target_without_committing() {
         device_date: crate::DeviceDate::default(),
         wap_proxy_endpoint: None,
     };
-    let host = MrHost::new(
+    let mut host = MrHost::new(
         package.clone(),
         Framebuffer::new(240, 320).unwrap(),
         Box::new(TestDisplay),

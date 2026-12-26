@@ -125,6 +125,7 @@ pub(crate) struct MrHost {
     mr_timer_pending: bool,
     mr_lifecycle_request: Option<ExtLifecycleRequest>,
     loaded_pack: Option<Arc<Package>>,
+    opened_packages: Vec<PathBuf>,
 }
 
 pub(crate) struct MrHostConfig {
@@ -145,6 +146,7 @@ impl MrHost {
         config: MrHostConfig,
     ) -> Self {
         Self {
+            opened_packages: vec![package.path().to_path_buf()],
             package,
             framebuffer,
             display,
@@ -384,6 +386,7 @@ impl MrHost {
                 framebuffer: &mut self.framebuffer,
                 display: self.display.as_mut(),
                 audio: self.audio.as_mut(),
+                opened_packages: &mut self.opened_packages,
             };
             runtime.dispatch_pending_external_action(&mut services)
         };
@@ -407,6 +410,7 @@ impl MrHost {
                 framebuffer: &mut self.framebuffer,
                 display: self.display.as_mut(),
                 audio: self.audio.as_mut(),
+                opened_packages: &mut self.opened_packages,
             };
             runtime.dispatch_pending_platform_event(&mut services)
         };
@@ -456,7 +460,11 @@ impl MrHost {
         ) else {
             return Ok(false);
         };
-        self.loaded_pack = match Package::open(path, self.package.limits().clone()) {
+        self.loaded_pack = match open_related_package(
+            &mut self.opened_packages,
+            path,
+            self.package.limits().clone(),
+        ) {
             Ok(package) => Some(Arc::new(package)),
             Err(crate::Error::Io { source, .. })
                 if source.kind() == std::io::ErrorKind::NotFound =>
@@ -494,6 +502,7 @@ impl MrHost {
             framebuffer: &mut self.framebuffer,
             display: self.display.as_mut(),
             audio: self.audio.as_mut(),
+            opened_packages: &mut self.opened_packages,
         }
     }
 
@@ -523,6 +532,7 @@ impl MrHost {
                 framebuffer: &mut self.framebuffer,
                 display: self.display.as_mut(),
                 audio: self.audio.as_mut(),
+                opened_packages: &mut self.opened_packages,
             };
             runtime.route_key_event(code, pressed, &mut services)
         };
@@ -551,6 +561,7 @@ impl MrHost {
                 framebuffer: &mut self.framebuffer,
                 display: self.display.as_mut(),
                 audio: self.audio.as_mut(),
+                opened_packages: &mut self.opened_packages,
             };
             runtime.route_pointer_event(x, y, pressed, &mut services)
         };
@@ -586,6 +597,10 @@ impl MrHost {
             .is_some_and(ExtRuntime::motion_active)
     }
 
+    pub fn opened_packages(&self) -> &[PathBuf] {
+        &self.opened_packages
+    }
+
     pub fn finish_platform_event(&mut self) -> Result<()> {
         let Some(mut runtime) = self.ext_runtime.take() else {
             return Ok(());
@@ -602,6 +617,7 @@ impl MrHost {
                 framebuffer: &mut self.framebuffer,
                 display: self.display.as_mut(),
                 audio: self.audio.as_mut(),
+                opened_packages: &mut self.opened_packages,
             };
             runtime.finish_platform_event(&mut services)
         };
@@ -629,7 +645,7 @@ impl MrHost {
     }
 
     pub fn prepare_restart(
-        &self,
+        &mut self,
         package_name: &[u8],
         entry: &[u8],
         limits: &ResourceLimits,
@@ -669,7 +685,11 @@ impl MrHost {
                 String::from_utf8_lossy(package_name)
             ))
         })?;
-        let package = Arc::new(Package::open(path, self.package.limits().clone())?);
+        let package = Arc::new(open_related_package(
+            &mut self.opened_packages,
+            path,
+            self.package.limits().clone(),
+        )?);
         let entry_bytes = package.read_named(entry)?;
         let start_file_parameter = match self.ext_runtime.as_ref() {
             Some(runtime) => runtime.start_file_parameter()?,
@@ -1091,6 +1111,7 @@ impl MrHost {
                     framebuffer: &mut self.framebuffer,
                     display: self.display.as_mut(),
                     audio: self.audio.as_mut(),
+                    opened_packages: &mut self.opened_packages,
                 };
                 let result = match source {
                     ImageSource::Bytes(image) => {
@@ -1132,6 +1153,7 @@ impl MrHost {
                 framebuffer: &mut self.framebuffer,
                 display: self.display.as_mut(),
                 audio: self.audio.as_mut(),
+                opened_packages: &mut self.opened_packages,
             };
             runtime.load_and_call_entry(image, 0, &mut services)
         };
@@ -1213,6 +1235,7 @@ impl MrHost {
                 framebuffer: &mut self.framebuffer,
                 display: self.display.as_mut(),
                 audio: self.audio.as_mut(),
+                opened_packages: &mut self.opened_packages,
             };
             match input {
                 ExtHelperInput::Buffer(input) => {
@@ -1464,6 +1487,22 @@ fn safe_work_path(work_dir: &Path, bytes: &[u8]) -> Option<PathBuf> {
         }
     }
     Some(resolved)
+}
+
+/// Opens another MRP for the running application. Every MRP that was opened is
+/// remembered, because applications start each other and read each other's
+/// files, and an error report needs all of them to be reproduced.
+fn open_related_package(
+    opened_packages: &mut Vec<PathBuf>,
+    path: PathBuf,
+    limits: ResourceLimits,
+) -> Result<Package> {
+    let package = Package::open(&path, limits);
+    // A file that cannot be read cannot be attached to a report either.
+    if !matches!(package, Err(crate::Error::Io { .. })) && !opened_packages.contains(&path) {
+        opened_packages.push(path);
+    }
+    package
 }
 
 fn native_file_path(

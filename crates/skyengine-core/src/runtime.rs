@@ -389,6 +389,13 @@ impl Runtime {
         self.state == RuntimeState::Running && self.vm.motion_active()
     }
 
+    /// Returns every MRP that the application has run or read, starting with
+    /// the one that was started. Applications start each other and read each
+    /// other's files, so all of these are needed to reproduce a problem.
+    pub fn opened_packages(&self) -> &[PathBuf] {
+        self.vm.opened_packages()
+    }
+
     pub fn start(&mut self) -> Result<()> {
         if self.state != RuntimeState::Loaded {
             return Err(Error::MrFault(format!(
