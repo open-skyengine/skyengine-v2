@@ -2055,13 +2055,19 @@ fn http_host_mapping_reroutes_a_proxy_connection_after_a_split_header() {
         Some(expected.len() - split)
     );
 
-    let response = loop {
-        if let Some(response) = runtime.receive_native_socket(handle, 2) {
-            break response;
+    // An empty read means the target has not answered yet; keep polling as
+    // guests do. Only `None` (closed or failed) ends the wait early.
+    let mut response = Vec::new();
+    while response.len() < 2 {
+        let chunk = runtime
+            .receive_native_socket(handle, 2 - response.len())
+            .expect("mapped connection closed before responding");
+        if chunk.is_empty() {
+            assert!(Instant::now() < deadline, "mapped response timed out");
+            thread::sleep(Duration::from_millis(1));
         }
-        assert!(Instant::now() < deadline, "mapped response timed out");
-        thread::sleep(Duration::from_millis(1));
-    };
+        response.extend_from_slice(&chunk);
+    }
     assert_eq!(response, b"ok");
     assert_eq!(target_server.join().unwrap(), expected);
     assert!(proxy_server.join().unwrap().is_empty());
