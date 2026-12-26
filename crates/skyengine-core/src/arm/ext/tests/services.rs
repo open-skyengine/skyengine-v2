@@ -1878,6 +1878,55 @@ fn connected_native_socket(runtime: &mut ExtRuntime, port: u16) -> i32 {
 }
 
 #[test]
+fn native_stream_receive_does_not_block_while_waiting_for_first_response() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0_u8; 4];
+        stream.read_exact(&mut request).unwrap();
+        assert_eq!(&request, b"ping");
+        thread::sleep(Duration::from_millis(150));
+        stream.write_all(b"pong").unwrap();
+    });
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let handle = connected_native_socket(&mut runtime, port);
+    assert_eq!(runtime.send_native_socket(handle, b"ping"), Some(4));
+
+    // The runtime thread must keep servicing UI and timers while the peer
+    // has not produced the first response yet.
+    let started = Instant::now();
+    let output = runtime.allocate(4, 1).unwrap();
+    let mut cpu = ArmCpu::new();
+    let mut receive = |len: u32| {
+        cpu.set_register(0, handle as u32);
+        cpu.set_register(1, output.0);
+        cpu.set_register(2, len);
+        runtime
+            .dispatch(87, 0, &mut cpu, &mut StubServices)
+            .unwrap();
+        cpu.register(0) as i32
+    };
+    assert_eq!(receive(4), 0);
+    assert!(
+        started.elapsed() < Duration::from_millis(100),
+        "receive blocked while waiting for the first response"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut received = receive(4);
+    while received == 0 {
+        assert!(Instant::now() < deadline, "loopback receive timed out");
+        thread::sleep(Duration::from_millis(1));
+        received = receive(4);
+    }
+    assert_eq!(received, 4);
+    assert_eq!(runtime.memory.read(output, 4).unwrap(), b"pong");
+    server.join().unwrap();
+}
+
+#[test]
 fn native_stream_receive_distinguishes_an_idle_peer_from_a_closed_one() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();

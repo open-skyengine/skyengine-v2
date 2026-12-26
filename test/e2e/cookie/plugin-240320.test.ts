@@ -45,4 +45,43 @@ describe("cookie 5040 检测到 plugin240320 插件后重启进入插件应用",
     await engine.stop();
     expect(await readFile(engine.stderrPath, "utf8")).not.toContain("MR fault");
   });
+
+  it("游戏中心切换 tab 不被网络接收阻塞", async () => {
+    ws = await SkyEngineWorkspace.create();
+    fs.mkdirSync(ws.path("mythroad/plugin240320"), { recursive: true });
+    fs.copyFileSync(
+      "test/fixtures/plugins/cookie-plugin240320.mrp",
+      ws.path("mythroad/plugin240320/cookie.mrp"),
+    );
+    engine = await SkyEngineE2e.start("test/fixtures/cookie_v5040.mrp", { workDir: ws.dir });
+
+    await engine.waitForPixel(75, 276, [32, 72, 112], {
+      name: "plugin-home",
+      timeoutMs: 10_000,
+      intervalMs: 250,
+    });
+    await engine.delay(500);
+    await engine.key("LEFT_SOFT", 1_000, 250);
+    await engine.waitForPixel(94, 166, [248, 192, 32], {
+      name: "plugin-menu",
+      timeoutMs: 10_000,
+      intervalMs: 250,
+    });
+    await engine.delay(300);
+    await engine.key("LEFT_SOFT", 2_000, 250);
+    await engine.delay(1_500);
+
+    // 游戏中心每次切换 tab 都会通过内部 WAP 代理请求 applist2 服务器；接收
+    // 不得同步空等响应，否则运行时线程停摆数秒，界面明显卡顿。
+    for (const key of ["RIGHT", "LEFT", "RIGHT", "LEFT"] as const) {
+      const started = Date.now();
+      await engine.key(key, 10_000, 100);
+      const latency = Date.now() - started;
+      expect(latency, `${key} tab switch latency`).toBeLessThan(1_000);
+      await engine.delay(200);
+    }
+
+    await engine.stop();
+    expect(await readFile(engine.stderrPath, "utf8")).not.toContain("MR fault");
+  });
 });

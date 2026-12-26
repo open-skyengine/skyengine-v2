@@ -195,7 +195,6 @@ impl ExtRuntime {
                     state: NativeSocketState::Created,
                     endpoint: None,
                     pending_http_request: Some(Vec::new()),
-                    receive_mode: NativeSocketReceiveMode::BeforeSend,
                 });
                 return Ok(Some(handle));
             }
@@ -290,9 +289,6 @@ impl ExtRuntime {
             return None;
         };
         let mut bytes = vec![0; len];
-        let deadline = (socket.receive_mode == NativeSocketReceiveMode::WaitForFirstResponse)
-            .then(|| Instant::now() + NETWORK_FIRST_RECEIVE_TIMEOUT);
-        socket.receive_mode = NativeSocketReceiveMode::Polling;
         loop {
             match stream.read(&mut bytes) {
                 Ok(0) if len != 0 => return None,
@@ -302,10 +298,6 @@ impl ExtRuntime {
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    if deadline.is_some_and(|deadline| Instant::now() < deadline) {
-                        thread::sleep(Duration::from_millis(1));
-                        continue;
-                    }
                     return Some(Vec::new());
                 }
                 Err(_) => {
@@ -331,11 +323,6 @@ impl ExtRuntime {
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Some(0),
                 result => result.ok(),
             };
-            if written.is_some_and(|written| written != 0)
-                && socket.receive_mode == NativeSocketReceiveMode::BeforeSend
-            {
-                socket.receive_mode = NativeSocketReceiveMode::WaitForFirstResponse;
-            }
             return written;
         }
 
@@ -381,9 +368,6 @@ impl ExtRuntime {
                 socket.state = NativeSocketState::Failed;
                 return None;
             }
-            if socket.receive_mode == NativeSocketReceiveMode::BeforeSend {
-                socket.receive_mode = NativeSocketReceiveMode::WaitForFirstResponse;
-            }
             return Some(bytes.len());
         }
 
@@ -401,9 +385,6 @@ impl ExtRuntime {
                     SocketAddr::V6(_) => unreachable!(),
                 };
                 socket.state = NativeSocketState::Connected(stream);
-                if socket.receive_mode == NativeSocketReceiveMode::BeforeSend {
-                    socket.receive_mode = NativeSocketReceiveMode::WaitForFirstResponse;
-                }
             }
             Err(_) => {
                 socket.state = NativeSocketState::Failed;
