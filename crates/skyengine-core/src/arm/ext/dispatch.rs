@@ -203,6 +203,11 @@ impl ExtRuntime {
                 (1_001, handle) => {
                     cpu.set_register(0, self.native_socket_state(handle as i32) as u32)
                 }
+                // Legacy socket timeout notification (MR_SET_SOCTIME). xDown's
+                // game.ext sets a millisecond timeout before opening its
+                // connections. The headless sockets are non-blocking, so the
+                // requested timeout is only acknowledged.
+                (1_002, _) => cpu.set_register(0, 0),
                 // Baseline SDK initialization notification; the return value is ignored.
                 (1_106, 0) => cpu.set_register(0, 0),
                 // Network/payment helpers announce their foreground operation.

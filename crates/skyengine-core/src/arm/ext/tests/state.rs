@@ -2537,6 +2537,22 @@ fn platform_menu_data_query_reports_no_provider() {
 }
 
 #[test]
+fn legacy_socket_timeout_notification_is_acknowledged() {
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let mut cpu = ArmCpu::new();
+    // xDown game.ext sets a 60000 ms timeout before opening sockets.
+    for timeout in [0, 60_000, u32::MAX] {
+        cpu.set_register(0, 1_002);
+        cpu.set_register(1, timeout);
+        runtime
+            .dispatch(37, 0, &mut cpu, &mut StubServices)
+            .unwrap();
+        assert_eq!(cpu.register(0), 0);
+    }
+}
+
+#[test]
 fn startup_capability_probes_report_unavailable() {
     let mut runtime =
         ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
