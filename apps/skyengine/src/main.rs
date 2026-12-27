@@ -270,20 +270,26 @@ fn parse_screen(value: &str) -> Result<(u16, u16)> {
 }
 
 fn parse_memory(value: &str) -> Result<u32> {
-    let mebibytes = match value {
-        "1M" => 1,
-        "2M" => 2,
-        "4M" => 4,
-        "6M" => 6,
-        "8M" => 8,
-        "16M" => 16,
+    // The sub-megabyte profiles model handsets whose application heap is
+    // smaller than the working set some titles size themselves for; those
+    // titles top up through the platform memory-extension command instead of
+    // carving every buffer from the application heap.
+    let kibibytes = match value {
+        "512K" => 512,
+        "768K" => 768,
+        "1M" => 1024,
+        "2M" => 2 * 1024,
+        "4M" => 4 * 1024,
+        "6M" => 6 * 1024,
+        "8M" => 8 * 1024,
+        "16M" => 16 * 1024,
         _ => {
             return Err(skyengine_core::Error::Config(format!(
-                "invalid memory size {value:?}; expected 1M, 2M, 4M, 6M, 8M, or 16M"
+                "invalid memory size {value:?}; expected 512K, 768K, 1M, 2M, 4M, 6M, 8M, or 16M"
             )));
         }
     };
-    Ok(mebibytes * 1024 * 1024)
+    Ok(kibibytes * 1024)
 }
 
 fn parse_dns_mappings(value: &str) -> Result<Vec<DnsMapping>> {
@@ -431,7 +437,7 @@ fn print_help() {
          DNS MAP maps the default Skymobi hosts to 159.75.119.124.\n  \
          Connections to 10.0.0.172 use the built-in WAP proxy unless explicitly mapped.\n  \
          Device date and time default to the host clock; SKYENGINE_DEVICE_DATE starts at midnight.\n  \
-         Memory SIZE is one of 1M, 2M, 4M, 6M, 8M, or 16M; default 1M.\n  \
+         Memory SIZE is one of 512K, 768K, 1M, 2M, 4M, 6M, 8M, or 16M; default 1M.\n  \
          The default font is mythroad/system/gb16.uc2."
     );
 }
@@ -450,29 +456,30 @@ mod tests {
 
     #[test]
     fn parses_supported_memory_profiles() {
-        for (profile, expected_mebibytes) in [
-            ("1M", 1),
-            ("2M", 2),
-            ("4M", 4),
-            ("6M", 6),
-            ("8M", 8),
-            ("16M", 16),
+        for (profile, expected_kibibytes) in [
+            ("512K", 512),
+            ("768K", 768),
+            ("1M", 1024),
+            ("2M", 2 * 1024),
+            ("4M", 4 * 1024),
+            ("6M", 6 * 1024),
+            ("8M", 8 * 1024),
+            ("16M", 16 * 1024),
         ] {
-            assert_eq!(
-                parse_memory(profile).unwrap(),
-                expected_mebibytes * 1024 * 1024
-            );
+            assert_eq!(parse_memory(profile).unwrap(), expected_kibibytes * 1024);
         }
     }
 
     #[test]
     fn rejects_ambiguous_memory_sizes() {
-        let error = parse_memory("2048K").unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("expected 1M, 2M, 4M, 6M, 8M, or 16M")
-        );
+        for value in ["2048K", "640K", "0.5M"] {
+            let error = parse_memory(value).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("expected 512K, 768K, 1M, 2M, 4M, 6M, 8M, or 16M")
+            );
+        }
     }
 
     #[test]
