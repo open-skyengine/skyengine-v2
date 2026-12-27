@@ -2,7 +2,9 @@ use crate::{Error, Result};
 
 use super::{GuestAddr, GuestMemory};
 
-const LEGACY_NULL_DATA_LEN: u32 = 8;
+/// Legacy code reads small structure headers through NULL pointers and
+/// expects zeroed handset RAM: gglqyz touches 0..8, gjxqy reads field 0x14.
+const LEGACY_NULL_DATA_LEN: u32 = 0x20;
 
 #[derive(Clone, Copy, Debug)]
 struct DataAddressAlias {
@@ -75,7 +77,7 @@ impl ArmCpu {
         self.semihosting_exit_reason.take()
     }
 
-    /// Enable private scratch data at unmapped addresses 0..8 for legacy code.
+    /// Enable private scratch data at unmapped addresses 0..0x20 for legacy code.
     /// Instruction fetches and host memory accesses remain permission checked.
     pub fn allow_legacy_null_data_accesses(&mut self) {
         // Keep legacy low-address scratch state inside the CPU so NULL remains

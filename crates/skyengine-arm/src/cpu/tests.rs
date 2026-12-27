@@ -247,15 +247,28 @@ fn legacy_null_data_accesses_are_narrow_and_opt_in() {
     }
     assert_eq!(halfword_cpu.register(0), 0);
 
-    let mut out_of_range_memory = code_memory(&[0xe590_1000]);
-    let mut out_of_range_cpu = ArmCpu::new();
-    out_of_range_cpu.allow_legacy_null_data_accesses();
-    out_of_range_cpu.set_pc(0x1000);
-    out_of_range_cpu.set_register(0, 8);
-    assert!(matches!(
-        out_of_range_cpu.step(&mut out_of_range_memory),
-        Err(Error::ArmFault(message)) if message.contains("unmapped guest access")
-    ));
+    // gjxqy reads field 0x14 of a global object before its initializer runs.
+    let mut field_memory = thumb_code_memory(&[0x6969]); // ldr r1, [r5, #0x14]
+    let mut field_cpu = ArmCpu::new();
+    field_cpu.allow_legacy_null_data_accesses();
+    field_cpu.set_pc(0x1001);
+    field_cpu.set_register(1, 0xdead_beef);
+    field_cpu.set_register(5, 0);
+    field_cpu.step(&mut field_memory).unwrap();
+    assert_eq!(field_cpu.register(1), 0);
+    assert!(!field_memory.is_mapped(GuestAddr(0x14), 4));
+
+    for start in [LEGACY_NULL_DATA_LEN, LEGACY_NULL_DATA_LEN - 2] {
+        let mut out_of_range_memory = code_memory(&[0xe590_1000]);
+        let mut out_of_range_cpu = ArmCpu::new();
+        out_of_range_cpu.allow_legacy_null_data_accesses();
+        out_of_range_cpu.set_pc(0x1000);
+        out_of_range_cpu.set_register(0, start);
+        assert!(matches!(
+            out_of_range_cpu.step(&mut out_of_range_memory),
+            Err(Error::ArmFault(message)) if message.contains("unmapped guest access")
+        ));
+    }
 
     let mut protected_memory = code_memory(&[0xe590_1000]);
     protected_memory
