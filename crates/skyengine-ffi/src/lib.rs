@@ -599,17 +599,39 @@ pub extern "C" fn skyengine_api_set_memory(memory_mb: i32) -> i32 {
         if !matches!(memory_mb, 1 | 2 | 4 | 6 | 8 | 16) {
             return Err("memory size must be 1, 2, 4, 6, 8, or 16 MiB".into());
         }
-        let mut engine = lock(&ENGINE);
-        if !engine.config.initialized {
-            return Err("SkyEngine must be initialized before configuring memory".into());
-        }
-        if engine.worker.is_some() {
-            return Err("memory cannot be changed while SkyEngine is running".into());
-        }
-        engine.config.memory_limit = memory_mb as u32 * 1024 * 1024;
-        clear_last_error(&mut engine);
-        Ok(0)
+        set_memory_limit(memory_mb as u32 * 1024 * 1024)
     })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn skyengine_api_set_memory_kb(memory_kb: i32) -> i32 {
+    ffi_result(|| {
+        // Mirrors the CLI --memory profiles, including the sub-megabyte ones
+        // for titles that only use the platform memory extension on handsets
+        // whose application heap is below their planned working set.
+        if !matches!(
+            memory_kb,
+            512 | 768 | 1024 | 2048 | 4096 | 6144 | 8192 | 16384
+        ) {
+            return Err(
+                "memory size must be 512, 768, 1024, 2048, 4096, 6144, 8192, or 16384 KiB".into(),
+            );
+        }
+        set_memory_limit(memory_kb as u32 * 1024)
+    })
+}
+
+fn set_memory_limit(bytes: u32) -> Result<i32, String> {
+    let mut engine = lock(&ENGINE);
+    if !engine.config.initialized {
+        return Err("SkyEngine must be initialized before configuring memory".into());
+    }
+    if engine.worker.is_some() {
+        return Err("memory cannot be changed while SkyEngine is running".into());
+    }
+    engine.config.memory_limit = bytes;
+    clear_last_error(&mut engine);
+    Ok(0)
 }
 
 #[unsafe(no_mangle)]
@@ -1272,6 +1294,25 @@ mod tests {
 
         display.start_shake(u32::MAX).unwrap();
         assert_eq!(shared.take_shake(), i32::MAX);
+    }
+
+    #[test]
+    fn c_api_accepts_sub_megabyte_memory_profiles() {
+        let _serial = lock(&TEST_ENGINE);
+        let _guard = EngineGuard;
+
+        assert_eq!(skyengine_api_set_memory_kb(768), -1);
+        assert_eq!(skyengine_api_init(240, 320), 0);
+        for (profile, expected) in [(768, 768 * 1024), (512, 512 * 1024), (16384, 16 << 20)] {
+            assert_eq!(skyengine_api_set_memory_kb(profile), 0);
+            assert_eq!(lock(&ENGINE).config.memory_limit, expected);
+        }
+        for invalid in [0, 640, 1000, 3072, -768] {
+            assert_eq!(skyengine_api_set_memory_kb(invalid), -1);
+        }
+        assert_eq!(lock(&ENGINE).config.memory_limit, 16 << 20);
+        assert_eq!(skyengine_api_set_memory(2), 0);
+        assert_eq!(lock(&ENGINE).config.memory_limit, 2 << 20);
     }
 
     #[test]
