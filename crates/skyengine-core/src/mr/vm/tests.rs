@@ -658,7 +658,8 @@ fn loadfile_reads_an_installed_pack_instead_of_the_package() {
     vm.run_frames().unwrap();
     assert_eq!(vm.global(b"from_self").number(), Some(1.0));
 
-    vm.call_native("LoadPack", &[bytes(b"applist.mrp")]).unwrap();
+    vm.call_native("LoadPack", &[bytes(b"applist.mrp")])
+        .unwrap();
     assert!(
         vm.global(b"loadfile")
             .raw_equal(&Value::Native("load_pack_file"))
