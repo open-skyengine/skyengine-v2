@@ -1475,9 +1475,6 @@ fn native_extension_profile(platform: u8, version: u32) -> NativeExtensionProfil
 fn safe_work_path(work_dir: &Path, bytes: &[u8]) -> Option<PathBuf> {
     let text = guest_path_text(bytes)?;
     let mut path = text.as_ref();
-    if path.starts_with('/') || path.starts_with('\\') {
-        return None;
-    }
     let mut resolved = work_dir.to_path_buf();
     if path.len() < 2 || path.as_bytes()[1] != b':' {
         let first_component = path

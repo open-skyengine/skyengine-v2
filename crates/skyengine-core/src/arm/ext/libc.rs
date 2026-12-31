@@ -287,7 +287,11 @@ impl ExtRuntime {
             let mut finite_float = false;
             let (mut field, numeric_prefix_len) = match specifier {
                 b's' => {
-                    let mut value = self.read_c_string(GuestAddr(argument), 1024 * 1024)?;
+                    let mut value = if argument == 0 {
+                        Vec::new()
+                    } else {
+                        self.read_c_string(GuestAddr(argument), 1024 * 1024)?
+                    };
                     if let Some(precision) = precision {
                         value.truncate(precision);
                     }

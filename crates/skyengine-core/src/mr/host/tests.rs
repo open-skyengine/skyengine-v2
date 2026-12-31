@@ -420,6 +420,14 @@ fn resolves_device_files_inside_the_mythroad_directory() {
         safe_work_path(Path::new("device"), b"Z:/root.dat"),
         Some(PathBuf::from("device/disk/z/root.dat"))
     );
+    assert_eq!(
+        safe_work_path(Path::new("device"), b"/opglq.mrp"),
+        Some(PathBuf::from("device/mythroad/opglq.mrp"))
+    );
+    assert_eq!(
+        safe_work_path(Path::new("device"), b"\\mythroad\\opglq.mrp"),
+        Some(PathBuf::from("device/mythroad/opglq.mrp"))
+    );
 }
 
 #[test]
@@ -661,6 +669,7 @@ fn rejects_parent_paths_for_native_files() {
     assert_eq!(safe_work_path(Path::new("device"), b"D:\\app.mrp"), None);
     assert_eq!(safe_work_path(Path::new("device"), b"C:app.mrp"), None);
     assert_eq!(safe_work_path(Path::new("device"), b"C:/../app.mrp"), None);
+    assert_eq!(safe_work_path(Path::new("device"), b"/../app.mrp"), None);
 }
 
 #[test]

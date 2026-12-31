@@ -362,6 +362,9 @@ fn sprintf_formats_atpcs_doubles_from_unaligned_argument_words() {
         b"[2.0   ]"
     );
     assert_eq!(sprintf(&mut runtime, b"[%+.0f]", &[low, high]), b"[+2]");
+    // Directories in tools such as 单机注册激活 pass NULL to "%s" for absent subtitles.
+    assert_eq!(sprintf(&mut runtime, b"%s", &[0, 0]), b"");
+    assert_eq!(sprintf(&mut runtime, b"[%s]", &[0, 0]), b"[]");
 }
 
 #[test]
