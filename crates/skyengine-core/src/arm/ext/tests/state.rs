@@ -3726,6 +3726,25 @@ fn exposes_an_exit_lifecycle_request() {
 }
 
 #[test]
+fn accepts_a_phone_call_only_with_a_number() {
+    let mut runtime =
+        ExtRuntime::new(240, 320, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let number = runtime.allocate(13, 1).unwrap();
+    runtime.memory.write(number, b"057187966766\0").unwrap();
+    let empty = runtime.allocate(1, 1).unwrap();
+    runtime.memory.write_u8(empty, 0).unwrap();
+
+    for (address, expected) in [(number.0, 0), (empty.0, u32::MAX), (0, u32::MAX)] {
+        let mut cpu = ArmCpu::new();
+        cpu.set_register(0, address);
+        runtime
+            .dispatch(60, 0, &mut cpu, &mut StubServices)
+            .unwrap();
+        assert_eq!(cpu.register(0), expected);
+    }
+}
+
+#[test]
 fn reads_the_compact_ram_package_payload() {
     let expected = b"MRPGCMAPguest module";
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());

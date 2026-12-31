@@ -770,6 +770,14 @@ impl ExtRuntime {
                 }
                 cpu.set_register(0, 0);
             }
+            60 => {
+                // mr_call only starts dialing and has no asynchronous result.
+                // Accept a valid number without exposing a host telephony
+                // capability.
+                let number = GuestAddr(cpu.register(0));
+                let accepted = number.0 != 0 && !self.read_c_string(number, 64)?.is_empty();
+                cpu.set_register(0, if accepted { 0 } else { u32::MAX });
+            }
             61 => {
                 // The offline profile still exposes a deterministic default
                 // network identity; connectivity is reported by socket calls.
