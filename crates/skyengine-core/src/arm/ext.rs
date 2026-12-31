@@ -1154,17 +1154,31 @@ impl ExtRuntime {
         let input_address = if input.is_empty() {
             GuestAddr(0)
         } else {
-            let address = self.allocate(input.len(), 4)?;
+            let address = self.allocate_guest_block(input.len())?.ok_or_else(|| {
+                Error::ArmFault(format!(
+                    "guest heap exhausted while allocating {} bytes",
+                    input.len()
+                ))
+            })?;
             self.memory.write(address, input)?;
             address
         };
-        self.call_active_helper_arguments(
+        let result = self.call_active_helper_arguments(
             helper,
             code,
             input_address.0,
             input.len() as u32,
             services,
-        )
+        );
+        if input_address.0 == 0 {
+            return result;
+        }
+        let free_result = self.free_guest_block(input_address, input.len());
+        match (result, free_result) {
+            (Ok(output), Ok(())) => Ok(output),
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+        }
     }
 
     pub fn call_active_helper_raw(
@@ -1219,17 +1233,26 @@ impl ExtRuntime {
         argument_3: u32,
         services: &mut dyn NativeServices,
     ) -> Result<(i32, Vec<u8>)> {
-        let output_fields = self.allocate(8, 4)?;
+        let output_fields = self.allocate_guest_block(8)?.ok_or_else(|| {
+            Error::ArmFault("guest heap exhausted while allocating 8 bytes".into())
+        })?;
         self.memory.write_u32(output_fields, 0)?;
         self.memory.write_u32(output_fields.checked_add(4)?, 0)?;
         let module_parameter = self.modules[helper.module].helper_parameter;
-        let return_value = self.call_guest(
-            helper,
-            [module_parameter.0, code as u32, argument_2, argument_3],
-            &[output_fields.0, output_fields.0 + 4],
-            services,
-        )? as i32;
-        self.active_helper_output(return_value, output_fields)
+        let result = self
+            .call_guest(
+                helper,
+                [module_parameter.0, code as u32, argument_2, argument_3],
+                &[output_fields.0, output_fields.0 + 4],
+                services,
+            )
+            .and_then(|return_value| self.active_helper_output(return_value as i32, output_fields));
+        let free_result = self.free_guest_block(output_fields, 8);
+        match (result, free_result) {
+            (Ok(output), Ok(())) => Ok(output),
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+        }
     }
 
     fn range_is_owned_by(&self, address: GuestAddr, len: usize, owner_generation: u64) -> bool {

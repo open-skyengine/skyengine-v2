@@ -579,3 +579,107 @@ fn failed_platform_unmap_preserves_arena_tracking_and_cursor() {
     assert!(runtime.platform_memory_extensions.contains_key(&arena.0));
     assert_eq!(runtime.platform_memory_cursor, cursor_after_allocation);
 }
+
+#[test]
+fn helper_calls_free_temporary_input_and_output_allocations() {
+    // entry: bx lr
+    // helper(r0=P, r1=code, r2=input, r3=input_len, [sp]=&output, [sp+4]=&output_len):
+    //   ldr r12, [sp, #0]
+    //   str r2, [r12]
+    //   ldr r12, [sp, #4]
+    //   str r3, [r12]
+    //   add r0, r1, r3
+    //   bx lr
+    let instructions = [
+        0xe12f_ff1e_u32, // entry: bx lr
+        0xe59d_c000_u32, // ldr r12, [sp, #0]
+        0xe58c_2000_u32, // str r2, [r12]
+        0xe59d_c004_u32, // ldr r12, [sp, #4]
+        0xe58c_3000_u32, // str r3, [r12]
+        0xe081_0003_u32, // add r0, r1, r3
+        0xe12f_ff1e_u32, // bx lr
+    ];
+    let mut image = b"MRPGCMAP".to_vec();
+    image.extend(instructions.into_iter().flat_map(u32::to_le_bytes));
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    runtime
+        .load_and_call_entry(&image, 0, &mut StubServices)
+        .unwrap();
+    let helper = runtime.modules[0].base.checked_add(12).unwrap();
+    register_helper(&mut runtime, 0, helper);
+
+    // Leave only 64 bytes free on the guest heap so any per-call leak would
+    // quickly exhaust it across repeated timer/event/helper dispatches.
+    let remaining = runtime.read_platform_data_slot(111).unwrap() as usize;
+    assert!(
+        runtime
+            .allocate_guest_block(remaining - 64)
+            .unwrap()
+            .is_some()
+    );
+    let free_before = runtime.read_platform_data_slot(111).unwrap();
+    assert_eq!(free_before, 64);
+    let allocations_before = runtime.guest_allocations.clone();
+
+    for _ in 0..32 {
+        let (ret, out) = runtime
+            .call_active_helper(2, &[], &mut StubServices)
+            .unwrap();
+        assert_eq!(ret, 2);
+        assert!(out.is_empty());
+
+        let event = [1_u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        let (ret, out) = runtime
+            .call_active_helper(1, &event, &mut StubServices)
+            .unwrap();
+        assert_eq!(ret, 13);
+        assert_eq!(out, event);
+
+        let (ret, out) = runtime
+            .call_active_helper_raw(6, [0, 0], &mut StubServices)
+            .unwrap();
+        assert_eq!(ret, 6);
+        assert!(out.is_empty());
+
+        let (ret, out) = runtime
+            .call_active_motion_event(10, -20, 30, &mut StubServices)
+            .unwrap();
+        assert_eq!(ret, 13);
+        assert_eq!(out.len(), 12);
+    }
+
+    assert_eq!(runtime.read_platform_data_slot(111).unwrap(), free_before);
+    assert_eq!(runtime.guest_allocations, allocations_before);
+    assert!(runtime.detached_guest_allocations.is_empty());
+}
+
+#[test]
+fn helper_calls_report_error_when_guest_heap_is_exhausted() {
+    let instructions = [
+        0xe12f_ff1e_u32, // entry: bx lr
+        0xe12f_ff1e_u32, // helper: bx lr
+    ];
+    let mut image = b"MRPGCMAP".to_vec();
+    image.extend(instructions.into_iter().flat_map(u32::to_le_bytes));
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    runtime
+        .load_and_call_entry(&image, 0, &mut StubServices)
+        .unwrap();
+    let helper = runtime.modules[0].base.checked_add(12).unwrap();
+    register_helper(&mut runtime, 0, helper);
+
+    let remaining = runtime.read_platform_data_slot(111).unwrap() as usize;
+    assert!(runtime.allocate_guest_block(remaining).unwrap().is_some());
+    assert_eq!(runtime.read_platform_data_slot(111).unwrap(), 0);
+
+    assert!(matches!(
+        runtime.call_active_helper(2, &[], &mut StubServices),
+        Err(Error::ArmFault(message)) if message.contains("guest heap exhausted while allocating 8 bytes")
+    ));
+    assert!(matches!(
+        runtime.call_active_helper(1, &[0; 12], &mut StubServices),
+        Err(Error::ArmFault(message)) if message.contains("guest heap exhausted while allocating 12 bytes")
+    ));
+}

@@ -29,7 +29,6 @@ impl ExtRuntime {
         Ok(address)
     }
 
-    #[cfg(test)]
     pub(super) fn allocate_guest_block(&mut self, len: usize) -> Result<Option<GuestAddr>> {
         self.allocate_guest_block_owned(len, None)
     }
