@@ -725,3 +725,107 @@ fn work_paths_map_the_guest_c_drive_to_the_runtime_root() {
         Some(PathBuf::from("device/mythroad/中文.mrp"))
     );
 }
+
+#[test]
+fn draw_text_disp_up_exit_and_plat_ex_1204_aliases_work() {
+    let root = lifecycle_test_root("mr-draw-text-aliases");
+    let mythroad = root.join("mythroad");
+    std::fs::create_dir_all(&mythroad).unwrap();
+    let app_path = mythroad.join("app.mrp");
+    write_lifecycle_test_package(&app_path, br#"ok = 1"#);
+    let limits = ResourceLimits::default();
+    let package = Arc::new(Package::open(&app_path, limits.clone()).unwrap());
+
+    // Build a minimal UC2 font with a single lit pixel at (0, 0) for ASCII 'A' (0x41).
+    let mut font = vec![0_u8; 0x42 * 32];
+    font[0x41 * 32] = 0x80;
+
+    let mut vm = MrVm::new(
+        package,
+        Framebuffer::new(64, 32).unwrap(),
+        Box::new(LifecycleTestDisplay),
+        Box::new(crate::SilentAudio),
+        MrHostConfig {
+            work_dir: root.clone(),
+            font: Arc::from(font),
+            memory_limit: 2 * 1024 * 1024,
+            dns_mappings: Vec::<crate::DnsMapping>::new().into(),
+            device_date: crate::DeviceDate::default(),
+            wap_proxy_endpoint: None,
+        },
+        limits,
+    );
+
+    assert!(
+        vm.global(b"_drawText")
+            .raw_equal(&Value::Native("_drawText"))
+    );
+    assert!(vm.global(b"_dispUp").raw_equal(&Value::Native("_dispUp")));
+    assert!(vm.global(b"_exit").raw_equal(&Value::Native("_exit")));
+
+    // GBK _drawText draws at (4, 2)
+    vm.call_native(
+        "_drawText",
+        &[
+            bytes(b"A"),
+            Value::Number(4.0),
+            Value::Number(2.0),
+            Value::Number(255.0),
+            Value::Number(255.0),
+            Value::Number(255.0),
+        ],
+    )
+    .unwrap();
+    assert_eq!(vm.framebuffer().pixels()[2 * 64 + 4], 0xffff);
+
+    // UTF-16BE _drawText draws at (16, 2)
+    vm.call_native(
+        "_drawText",
+        &[
+            bytes(&[0x00, 0x41, 0x00, 0x00]),
+            Value::Number(16.0),
+            Value::Number(2.0),
+            Value::Number(255.0),
+            Value::Number(0.0),
+            Value::Number(0.0),
+            Value::Number(1.0),
+        ],
+    )
+    .unwrap();
+    assert_eq!(vm.framebuffer().pixels()[2 * 64 + 16], 0xf800);
+
+    // _dispUp increments the framebuffer draw count
+    assert_eq!(vm.framebuffer().draw_count(), 0);
+    vm.call_native(
+        "_dispUp",
+        &[
+            Value::Number(0.0),
+            Value::Number(0.0),
+            Value::Number(64.0),
+            Value::Number(32.0),
+        ],
+    )
+    .unwrap();
+    assert_eq!(vm.framebuffer().draw_count(), 1);
+
+    // _platEx(1204, "Y") returns the storage drive prefix and status 0; unsupported drives return -1
+    let drive = vm
+        .call_native("_platEx", &[Value::Number(1204.0), bytes(b"Y")])
+        .unwrap();
+    assert!(drive[0].raw_equal(&bytes(b"C:/mythroad/")));
+    assert_eq!(drive[1].number(), Some(0.0));
+    let invalid = vm
+        .call_native("_platEx", &[Value::Number(1204.0), bytes(b"D")])
+        .unwrap();
+    assert!(invalid[0].raw_equal(&Value::Nil));
+    assert_eq!(invalid[1].number(), Some(-1.0));
+
+    // _exit requests application exit
+    vm.call_native("_exit", &[]).unwrap();
+    assert_eq!(
+        vm.host.lifecycle_request().unwrap(),
+        Some(ExtLifecycleRequest::Exit)
+    );
+
+    std::fs::remove_dir_all(root).unwrap();
+}

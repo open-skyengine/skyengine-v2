@@ -223,6 +223,14 @@ impl MrHost {
                 let command = integer(args.first())?;
                 match command {
                     1201 => Ok(vec![bytes(&[16, 16, 8, 16]), Value::Number(0.0)]),
+                    1204 => {
+                        let input = value_bytes(args.get(1))?;
+                        if matches!(input.as_ref(), b"C" | b"X" | b"Y" | b"Z") {
+                            Ok(vec![bytes(b"C:/mythroad/"), Value::Number(0.0)])
+                        } else {
+                            Ok(vec![Value::Nil, Value::Number(-1.0)])
+                        }
+                    }
                     _ => Err(crate::Error::Platform(format!(
                         "unsupported _platEx command {command}"
                     ))),
@@ -267,16 +275,17 @@ impl MrHost {
                 self.framebuffer.line(x0, y0, x1, y1, color);
                 Ok(Vec::new())
             }
-            "DrawText" => {
+            "_drawText" | "DrawText" => {
                 let text = value_bytes(args.first())?;
                 let x = integer(args.get(1))?;
                 let y = integer(args.get(2))?;
                 let color = color(args, 3)?;
-                self.draw_text(&text, x, y, color);
+                let unicode = args.get(6).is_some_and(Value::truthy);
+                self.draw_text(&text, x, y, color, unicode);
                 Ok(Vec::new())
             }
             "_textWidth" => self.text_width(args),
-            "DispUpEx" => {
+            "_dispUp" | "DispUpEx" => {
                 self.framebuffer.mark_presented();
                 self.display.present(&self.framebuffer)?;
                 Ok(Vec::new())
@@ -317,7 +326,7 @@ impl MrHost {
             "TimerStop" => self.timer_stop(),
             "mr_c_load" => self.mr_c_load(args),
             "_gc" => Ok(Vec::new()),
-            "Exit" => {
+            "_exit" | "Exit" => {
                 self.mr_lifecycle_request = Some(ExtLifecycleRequest::Exit);
                 Ok(Vec::new())
             }
@@ -911,28 +920,41 @@ impl MrHost {
         Ok(())
     }
 
-    fn draw_text(&mut self, encoded: &[u8], mut x: i32, y: i32, color: u16) {
+    fn draw_text(&mut self, encoded: &[u8], mut x: i32, y: i32, color: u16, unicode: bool) {
+        if unicode {
+            for chunk in encoded.as_chunks::<2>().0 {
+                let codepoint = u16::from_be_bytes([chunk[0], chunk[1]]);
+                if codepoint == 0 {
+                    break;
+                }
+                let width = if codepoint < 128 { 8 } else { 16 };
+                self.draw_glyph(usize::from(codepoint), x, y, width, color);
+                x += width;
+            }
+            return;
+        }
         let (decoded, _, _) = GBK.decode(encoded);
         for character in decoded.chars() {
-            let codepoint = character as usize;
             let width = if character.is_ascii() { 8 } else { 16 };
-            let Some(start) = codepoint.checked_mul(32) else {
-                continue;
-            };
-            let Some(glyph) = self.font.get(start..start + 32) else {
-                x += width;
-                continue;
-            };
-            for row in 0..16_i32 {
-                let bits =
-                    u16::from_be_bytes([glyph[row as usize * 2], glyph[row as usize * 2 + 1]]);
-                for column in 0..width {
-                    if bits & (0x8000_u16 >> column) != 0 {
-                        self.framebuffer.point(x + column, y + row, color);
-                    }
+            self.draw_glyph(character as usize, x, y, width, color);
+            x += width;
+        }
+    }
+
+    fn draw_glyph(&mut self, codepoint: usize, x: i32, y: i32, width: i32, color: u16) {
+        let Some(start) = codepoint.checked_mul(32) else {
+            return;
+        };
+        let Some(glyph) = self.font.get(start..start + 32) else {
+            return;
+        };
+        for row in 0..16_i32 {
+            let bits = u16::from_be_bytes([glyph[row as usize * 2], glyph[row as usize * 2 + 1]]);
+            for column in 0..width {
+                if bits & (0x8000_u16 >> column) != 0 {
+                    self.framebuffer.point(x + column, y + row, color);
                 }
             }
-            x += width;
         }
     }
 
