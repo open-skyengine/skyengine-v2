@@ -183,12 +183,24 @@ impl ExtRuntime {
                 (blocks, terminator, recovered_len),
                 false,
             )?;
-            if let Some((view_base, restored_len)) = nested.restored_view {
+            if let Some(restored) = nested.restored_view {
+                let requested_end = address
+                    .0
+                    .checked_add(nested.block_len)
+                    .ok_or_else(|| Error::Abi("freed guest block end overflow".into()))?;
+                if restored.revoked_tail_end > requested_end {
+                    let extra_len = (restored.revoked_tail_end - requested_end) as usize;
+                    self.revoke_executable_ranges_in(ExecutableRange {
+                        base: GuestAddr(requested_end),
+                        len: extra_len,
+                    })?;
+                    self.clear_freed_ram_package(GuestAddr(requested_end), extra_len)?;
+                }
                 let view = self
                     .guest_allocation_views
-                    .get_mut(&view_base)
+                    .get_mut(&restored.base)
                     .expect("validated allocation view remains until nested free completes");
-                view.len = restored_len;
+                view.len = restored.len;
                 view.reclaimable_prefix_len = None;
             }
             return Ok(());
@@ -354,20 +366,24 @@ impl ExtRuntime {
                         "{operation} overlaps an active guest allocation view"
                     )));
                 };
-                let view_end = view_base.checked_add(view.len);
-                let requested_end = requested.end();
+                let Some(view_end) = view_base.checked_add(view.len) else {
+                    return Err(Error::Abi(format!(
+                        "{operation} overlaps an active guest allocation view"
+                    )));
+                };
                 let can_restore = view.backing_base == backing_base
                     && view.owner_generation == caller
-                    && view.reclaimable_prefix_len == Some(restored_len)
-                    && view_end.is_some_and(|view_end| {
-                        requested_end.is_some_and(|requested_end| view_end <= requested_end)
-                    });
+                    && view.reclaimable_prefix_len == Some(restored_len);
                 if !can_restore {
                     return Err(Error::Abi(format!(
                         "{operation} overlaps an active guest allocation view"
                     )));
                 }
-                Some((**view_base, restored_len))
+                Some(RestoredGuestAllocationView {
+                    base: **view_base,
+                    len: restored_len,
+                    revoked_tail_end: view_end,
+                })
             }
             _ => {
                 return Err(Error::Abi(format!(

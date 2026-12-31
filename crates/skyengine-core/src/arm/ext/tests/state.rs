@@ -4723,10 +4723,6 @@ fn expanded_compact_output_view_can_restore_its_previous_tail_boundary() {
         Err(Error::Abi(message)) if message.contains("active guest allocation view")
     ));
     assert!(matches!(
-        runtime.free_guest_block_for_module(free_start, 0x20, 0),
-        Err(Error::Abi(message)) if message.contains("active guest allocation view")
-    ));
-    assert!(matches!(
         runtime.free_guest_block_for_module(free_start, 0x80, 1),
         Err(Error::Abi(message)) if message.contains("another module")
     ));
@@ -4791,6 +4787,81 @@ fn expanded_compact_output_view_can_restore_its_previous_tail_boundary() {
     assert_eq!(terminator, heap.span);
     assert_eq!(recovered_len, 0);
     assert_eq!(heap.free_left, heap_before.free_left + 0x80);
+}
+
+#[test]
+fn expanded_compact_output_view_restores_prefix_when_freed_tail_is_shorter() {
+    let mut runtime =
+        ExtRuntime::new(240, 320, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    load_test_module(&mut runtime);
+    let backing = runtime
+        .allocate_guest_block_for_module(0x300, 0)
+        .unwrap()
+        .unwrap();
+    let prepared = backing.checked_add(0x28).unwrap();
+    let owner_generation = runtime.modules[0].generation;
+
+    // A plugin (0xc0) temporarily expands over the game image (0x80) and its
+    // restored RW/BSS block (0x20) plus following heap data (0x20). When the
+    // game later exits and frees its 0x20 RW/BSS block at `prepared + 0x80`,
+    // the view must trim back to 0x80 and revoke execute permission across the
+    // entire discarded tail (0x80..0xc0), while returning only 0x20 to the heap.
+    runtime
+        .claim_prepared_output_for_module(prepared, 0x80, 0)
+        .unwrap();
+    runtime
+        .claim_prepared_output_for_module(prepared, 0xc0, 0)
+        .unwrap();
+
+    let mut executable = ArmCpu::new();
+    executable.set_register(0, 0);
+    executable.set_register(1, 9);
+    executable.set_register(2, prepared.0);
+    executable.set_register(3, 0xc0);
+    runtime
+        .dispatch(131, 0, &mut executable, &mut StubServices)
+        .unwrap();
+
+    let free_start = prepared.checked_add(0x80).unwrap();
+    let unfreed_tail = prepared.checked_add(0xa0).unwrap();
+    let heap_before = runtime.guest_heap_state().unwrap();
+    runtime
+        .memory
+        .write_u32(data_slot_address(104), unfreed_tail.0)
+        .unwrap();
+    runtime
+        .memory
+        .write_u32(data_slot_address(105), 0x20)
+        .unwrap();
+
+    runtime
+        .free_guest_block_for_module(free_start, 0x20, 0)
+        .unwrap();
+
+    assert_eq!(
+        runtime.guest_allocation_views.get(&prepared.0),
+        Some(&GuestAllocationView {
+            len: 0x80,
+            backing_base: backing.0,
+            owner_generation,
+            reclaimable_prefix_len: None,
+        })
+    );
+    assert_eq!(
+        runtime.modules[0].dynamic_executable_ranges[0],
+        Some(ExecutableRange {
+            base: prepared,
+            len: 0x80,
+        })
+    );
+    assert!(runtime.memory.fetch_u32(prepared).is_ok());
+    assert!(runtime.memory.fetch_u32(free_start).is_err());
+    assert!(runtime.memory.fetch_u32(unfreed_tail).is_err());
+    assert_eq!(runtime.memory.read_u32(data_slot_address(104)).unwrap(), 0);
+    assert_eq!(runtime.memory.read_u32(data_slot_address(105)).unwrap(), 0);
+
+    let heap = runtime.guest_heap_state().unwrap();
+    assert_eq!(heap.free_left, heap_before.free_left + 0x20);
 }
 
 #[test]

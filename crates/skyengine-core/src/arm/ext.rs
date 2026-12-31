@@ -693,9 +693,16 @@ struct GuestAllocationView {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct RestoredGuestAllocationView {
+    base: u32,
+    len: u32,
+    revoked_tail_end: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct NestedGuestSuballocation {
     block_len: u32,
-    restored_view: Option<(u32, u32)>,
+    restored_view: Option<RestoredGuestAllocationView>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
