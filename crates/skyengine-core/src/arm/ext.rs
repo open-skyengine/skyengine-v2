@@ -84,6 +84,8 @@ const FIRMWARE_SLOT_DATA: GuestAddr = GuestAddr(0x0100_1b00);
 const FIRMWARE_SLOT_COUNT: u32 = 26;
 const PLATFORM_RUNTIME_PROFILE_DATA: GuestAddr = GuestAddr(0x0100_1b80);
 const PLATFORM_RUNTIME_PROFILE_LEN: usize = 12;
+const PLATFORM_CHAR_BITMAP_DATA: GuestAddr = GuestAddr(0x0100_1c00);
+const PLATFORM_CHAR_BITMAP_LEN: usize = 32;
 const PLATFORM_USER_INFO_LEN: usize = 64;
 // Common MTK EXT fixtures identify the 1.0.4 runtime through this encoded version.
 const PLATFORM_USER_INFO_VERSION: u32 = 101_040_000;
@@ -554,7 +556,8 @@ struct ModuleLoadSnapshot {
 
 #[derive(Clone, Copy, Debug)]
 struct GuestGlyph {
-    address: GuestAddr,
+    bitmap: [u8; PLATFORM_CHAR_BITMAP_LEN],
+    len: usize,
     width: u32,
     height: u32,
 }

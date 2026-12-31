@@ -115,4 +115,49 @@ describe("RX管理器启动西游记OL", () => {
     expect(stderr).not.toContain("MR fault");
     expect(stderr).not.toContain("guest heap exhausted");
   }, 90_000);
+
+  it("2M 内存下打开菜单-关于-菜单渲染字模不会耗尽 guest heap", async () => {
+    ws = await SkyEngineWorkspace.create();
+    const mrp = ws.path("mythroad/xyol.mrp");
+    await copyFile("test/fixtures/xyol.mrp", mrp);
+
+    engine = await SkyEngineE2e.start(mrp, {
+      workDir: ws.dir,
+      memory: "2M",
+      screen: "240x320",
+      deviceDate: "host",
+      dnsMap: OFFLINE_DNS,
+      timeoutMs: 30_000,
+    });
+
+    await engine.waitForScreen(isBubbleLobbyReady, {
+      name: "bubble-lobby-2m",
+      timeoutMs: 20_000,
+      intervalMs: 200,
+    });
+
+    // 关闭“服务器连接失败，请重试。”弹窗
+    await engine.delay(1_500);
+    await engine.key("SOFTLEFT", { holdMs: 80, waitForDraw: false });
+    await engine.delay(400);
+
+    // 菜单 -> 关于（从首项“登录”向上 2 次）-> 菜单
+    await engine.key("SOFTLEFT", { holdMs: 80, waitForDraw: false });
+    await engine.delay(400);
+    await engine.key("UP", { holdMs: 80, waitForDraw: false });
+    await engine.delay(200);
+    await engine.key("UP", { holdMs: 80, waitForDraw: false });
+    await engine.delay(200);
+    await engine.key("SELECT", { holdMs: 80, waitForDraw: false });
+    await engine.delay(600);
+    await engine.key("SOFTLEFT", { holdMs: 80, waitForDraw: false });
+    await engine.delay(600);
+
+    // 确认引擎仍正常响应截屏且无 guest heap exhausted
+    await engine.screen();
+    await engine.stop();
+    const stderr = await readFile(engine.stderrPath, "utf8");
+    expect(stderr).not.toContain("MR fault");
+    expect(stderr).not.toContain("guest heap exhausted");
+  }, 60_000);
 });

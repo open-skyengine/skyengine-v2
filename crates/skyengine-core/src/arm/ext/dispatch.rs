@@ -114,16 +114,17 @@ impl ExtRuntime {
                                 )));
                             }
                             let guest_stride = width.div_ceil(8) as usize;
-                            let mut guest_bitmap = Vec::with_capacity(guest_stride * height_usize);
+                            let mut guest_bitmap = [0_u8; PLATFORM_CHAR_BITMAP_LEN];
+                            let mut len = 0;
                             for row in bitmap[..required].as_chunks::<2>().0 {
-                                guest_bitmap.extend(
-                                    row[..guest_stride].iter().map(|byte| byte.reverse_bits()),
-                                );
+                                for byte in &row[..guest_stride] {
+                                    guest_bitmap[len] = byte.reverse_bits();
+                                    len += 1;
+                                }
                             }
-                            let address = self.allocate(guest_bitmap.len(), 4)?;
-                            self.memory.write(address, &guest_bitmap)?;
                             let glyph = GuestGlyph {
-                                address,
+                                bitmap: guest_bitmap,
+                                len,
                                 width,
                                 height,
                             };
@@ -133,9 +134,14 @@ impl ExtRuntime {
                         None => None,
                     },
                 };
-                let (address, width, height) = glyph
-                    .map(|glyph| (glyph.address.0, glyph.width, glyph.height))
-                    .unwrap_or((0, 0, 0));
+                let (address, width, height) = match glyph {
+                    Some(glyph) => {
+                        self.memory
+                            .write(PLATFORM_CHAR_BITMAP_DATA, &glyph.bitmap[..glyph.len])?;
+                        (PLATFORM_CHAR_BITMAP_DATA.0, glyph.width, glyph.height)
+                    }
+                    None => (0, 0, 0),
+                };
                 if width_out.0 != 0 {
                     self.memory.write_u32(width_out, width)?;
                 }

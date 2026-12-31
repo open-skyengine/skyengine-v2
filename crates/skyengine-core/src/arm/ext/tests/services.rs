@@ -783,6 +783,59 @@ fn guest_ascii_character_bitmap_uses_one_byte_per_scanline() {
 }
 
 #[test]
+fn guest_character_bitmap_uses_platform_buffer_without_consuming_guest_heap() {
+    let mut runtime =
+        ExtRuntime::new(16, 16, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let width_out = runtime.allocate(4, 4).unwrap();
+    let height_out = runtime.allocate(4, 4).unwrap();
+    let free_before = runtime.read_platform_data_slot(111).unwrap();
+    let allocations_before = runtime.guest_allocations.clone();
+
+    for (codepoint, font, expected_bytes, expected_width, expected_height) in [
+        (
+            0x2603_u32,
+            7_u32,
+            &[0x80_u8, 0x01, 0x69, 0xd2][..],
+            9_u32,
+            2_u32,
+        ),
+        (u32::from(b'%'), 1_u32, &[0x01_u8, 0x02][..], 8_u32, 2_u32),
+        (
+            0x2603_u32,
+            7_u32,
+            &[0x80_u8, 0x01, 0x69, 0xd2][..],
+            9_u32,
+            2_u32,
+        ),
+    ] {
+        let mut cpu = ArmCpu::new();
+        cpu.set_register(0, codepoint);
+        cpu.set_register(1, font);
+        cpu.set_register(2, width_out.0);
+        cpu.set_register(3, height_out.0);
+
+        runtime
+            .dispatch(30, 0, &mut cpu, &mut StubServices)
+            .unwrap();
+
+        let bitmap = GuestAddr(cpu.register(0));
+        assert_eq!(bitmap, PLATFORM_CHAR_BITMAP_DATA);
+        assert_eq!(
+            runtime.memory.read(bitmap, expected_bytes.len()).unwrap(),
+            expected_bytes
+        );
+        assert_eq!(runtime.memory.read_u32(width_out).unwrap(), expected_width);
+        assert_eq!(
+            runtime.memory.read_u32(height_out).unwrap(),
+            expected_height
+        );
+    }
+
+    assert_eq!(runtime.read_platform_data_slot(111).unwrap(), free_before);
+    assert_eq!(runtime.guest_allocations, allocations_before);
+}
+
+#[test]
 fn host_text_drawing_keeps_msb_first_glyph_bytes() {
     let mut runtime =
         ExtRuntime::new(16, 16, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
