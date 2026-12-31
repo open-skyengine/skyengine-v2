@@ -483,7 +483,9 @@ impl MrHost {
             .read_named(name)
     }
 
-    fn read_active_pack_resource(&self, name: &[u8]) -> Result<Vec<u8>> {
+    /// Reads a file from the pack that currently supplies resources: the pack
+    /// installed by `LoadPack`, or the application's own package.
+    pub(super) fn read_active_pack_resource(&self, name: &[u8]) -> Result<Vec<u8>> {
         match &self.loaded_pack {
             Some(package) => package.read_named(name),
             None => self.package.read_named(name),

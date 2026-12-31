@@ -570,6 +570,119 @@ fn load_pack_installs_a_text_entry_loader_until_the_handle_is_released() {
 }
 
 #[test]
+fn loadfile_compiles_a_package_entry_without_any_pack_installed() {
+    // `shell.mr` is the wrapper entry Mythroad starts when it launches a package:
+    // it reads `start.mr` through `loadfile` and calls the result. The global
+    // used to exist only while a `LoadPack` handle was installed, so starting
+    // such a package through `shell.mr` failed with "attempt to call nil".
+    let root = lifecycle_test_root("loadfile-own-package");
+    let mythroad = root.join("mythroad");
+    std::fs::create_dir_all(&mythroad).unwrap();
+    let package_path = mythroad.join("self.mrp");
+    write_lifecycle_test_package(&package_path, br#"from_package = 42"#);
+    let limits = ResourceLimits::default();
+    let package = Arc::new(Package::open(&package_path, limits.clone()).unwrap());
+    let mut vm = MrVm::new(
+        package,
+        Framebuffer::new(240, 320).unwrap(),
+        Box::new(LifecycleTestDisplay),
+        Box::new(crate::SilentAudio),
+        MrHostConfig {
+            work_dir: root.clone(),
+            font: Arc::from(&b""[..]),
+            memory_limit: 2 * 1024 * 1024,
+            dns_mappings: Vec::<crate::DnsMapping>::new().into(),
+            device_date: crate::DeviceDate::default(),
+            wap_proxy_endpoint: None,
+        },
+        limits,
+    );
+
+    assert!(vm.global(b"loadfile").raw_equal(&Value::Native("loadfile")));
+
+    let entry = vm
+        .call_native("loadfile", &[bytes(b"start.mr")])
+        .unwrap()
+        .remove(0);
+    let CallResult::Pushed = vm.call_value(entry, Vec::new(), None, false).unwrap() else {
+        panic!("package entry must execute as an MR frame");
+    };
+    vm.run_frames().unwrap();
+    assert_eq!(vm.global(b"from_package").number(), Some(42.0));
+
+    // A file the package does not contain yields nil so callers can branch on it.
+    let missing = vm
+        .call_native("loadfile", &[bytes(b"absent.mr")])
+        .unwrap()
+        .remove(0);
+    assert!(missing.raw_equal(&Value::Nil));
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn loadfile_reads_an_installed_pack_instead_of_the_package() {
+    let root = lifecycle_test_root("loadfile-installed-pack");
+    let mythroad = root.join("mythroad");
+    std::fs::create_dir_all(&mythroad).unwrap();
+    let self_path = mythroad.join("self.mrp");
+    write_lifecycle_test_package(&self_path, br#"from_self = 1"#);
+    let pack_path = mythroad.join("applist.mrp");
+    write_lifecycle_test_package(&pack_path, br#"from_pack = 1"#);
+    let limits = ResourceLimits::default();
+    let package = Arc::new(Package::open(&self_path, limits.clone()).unwrap());
+    let mut vm = MrVm::new(
+        package,
+        Framebuffer::new(240, 320).unwrap(),
+        Box::new(LifecycleTestDisplay),
+        Box::new(crate::SilentAudio),
+        MrHostConfig {
+            work_dir: root.clone(),
+            font: Arc::from(&b""[..]),
+            memory_limit: 2 * 1024 * 1024,
+            dns_mappings: Vec::<crate::DnsMapping>::new().into(),
+            device_date: crate::DeviceDate::default(),
+            wap_proxy_endpoint: None,
+        },
+        limits,
+    );
+
+    // Without a pack, `loadfile` resolves against the application's own package.
+    let own = vm
+        .call_native("loadfile", &[bytes(b"start.mr")])
+        .unwrap()
+        .remove(0);
+    let CallResult::Pushed = vm.call_value(own, Vec::new(), None, false).unwrap() else {
+        panic!("package entry must execute as an MR frame");
+    };
+    vm.run_frames().unwrap();
+    assert_eq!(vm.global(b"from_self").number(), Some(1.0));
+
+    vm.call_native("LoadPack", &[bytes(b"applist.mrp")]).unwrap();
+    assert!(
+        vm.global(b"loadfile")
+            .raw_equal(&Value::Native("load_pack_file"))
+    );
+    let entry = vm
+        .call_native("loadfile", &[bytes(b"start.mr")])
+        .unwrap()
+        .remove(0);
+    let CallResult::Pushed = vm.call_value(entry, Vec::new(), None, false).unwrap() else {
+        panic!("pack entry must execute as an MR frame");
+    };
+    vm.run_frames().unwrap();
+    assert_eq!(vm.global(b"from_pack").number(), Some(1.0));
+
+    // Entries absent from the installed pack are not resolved from the package.
+    let hidden = vm
+        .call_native("load_pack_file", &[bytes(b"shell.mr")])
+        .unwrap_err();
+    assert!(matches!(hidden, crate::Error::EntryNotFound(_)));
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn sub_value_splits_numbers_and_byte_strings_into_little_endian_words() {
     let number_bits = 0x1122_3344_aabb_ccdd_u64;
     let number = string_sub_value(&[Value::Number(f64::from_bits(number_bits))]).unwrap();

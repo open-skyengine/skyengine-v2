@@ -52,6 +52,7 @@ impl MrVm {
             "Exit",
             "TimerStart",
             "TimerStop",
+            "loadfile",
             "_num",
             "_str",
             "_t",
@@ -271,6 +272,8 @@ impl MrVm {
             "LoadPack" => {
                 let name = args.first().and_then(Value::bytes);
                 if self.host.load_pack(name.as_deref())? && name.is_some() {
+                    // An installed pack overrides the base `loadfile` global so
+                    // that entries resolve from the pack instead of the package.
                     self.set_global(b"loadfile", Value::Native("load_pack_file"))?;
                     Ok(vec![Value::Native("loaded_pack")])
                 } else {
@@ -281,15 +284,19 @@ impl MrVm {
             "load_pack_file" => {
                 let name = value_bytes(args.first())?;
                 let source = self.host.read_loaded_pack(&name)?;
-                let prototype = if source.starts_with(SIGNATURE) {
-                    MrChunk::load(&source, &self.limits)?.root
-                } else {
-                    text::compile(&source, &self.limits)?
-                };
-                Ok(vec![Value::Closure(Rc::new(Closure {
-                    prototype,
-                    upvalues: Vec::new(),
-                }))])
+                self.compile_entry(&source)
+            }
+            "loadfile" => {
+                // Mythroad's `loadfile(name)` compiles a package file into a
+                // callable chunk. `shell.mr` relies on it to reach `start.mr`
+                // without any pack being installed, so the global is bound from
+                // the start; a file the package does not have yields nil.
+                let name = value_bytes(args.first())?;
+                match self.host.read_active_pack_resource(&name) {
+                    Ok(source) => self.compile_entry(&source),
+                    Err(crate::Error::EntryNotFound(_)) => Ok(vec![Value::Nil]),
+                    Err(error) => Err(error),
+                }
             }
             "rename" | "getlen" => Ok(vec![Value::Number(-1.0)]),
             _ => self.host.call(name, args),
@@ -307,6 +314,20 @@ impl MrVm {
             }
         }
         result
+    }
+
+    /// Turns a package file into a callable chunk: precompiled MR bytecode when
+    /// it carries the chunk signature, MR source text otherwise.
+    fn compile_entry(&self, source: &[u8]) -> Result<Vec<Value>> {
+        let prototype = if source.starts_with(SIGNATURE) {
+            MrChunk::load(source, &self.limits)?.root
+        } else {
+            text::compile(source, &self.limits)?
+        };
+        Ok(vec![Value::Closure(Rc::new(Closure {
+            prototype,
+            upvalues: Vec::new(),
+        }))])
     }
 
     pub(super) fn file_exist(&self, args: &[Value]) -> Result<Vec<Value>> {
