@@ -7,6 +7,11 @@ export interface SimpleDownloadServer {
   close(): Promise<void>;
 }
 
+export interface LocalHttpReply {
+  readonly contentType: string;
+  readonly body: Buffer;
+}
+
 function uint16(value: number): Buffer {
   const result = Buffer.alloc(2);
   result.writeUInt16BE(value);
@@ -51,16 +56,17 @@ export function simpleDownloadRequestAppId(request: Buffer): number {
   return requiredUInt32(parseTlvFields(request.subarray(headerEnd + 4)), 0x29ce);
 }
 
-function buildSimpleDownloadResponse(request: Buffer, plugin: Buffer): Buffer {
+export function buildSimpleDownloadReply(request: Buffer, plugin: Buffer): LocalHttpReply {
   const headerEnd = request.indexOf("\r\n\r\n");
   if (headerEnd < 0) throw new Error("simpleDownload request has no HTTP header terminator");
   const fields = parseTlvFields(request.subarray(headerEnd + 4));
   const productId = requiredUInt32(fields, 0x2775);
   const appId = requiredUInt32(fields, 0x29ce);
+  // 服务端原样回显请求的资源类型和版本；浏览器据此区分组件清单与组件本体。
   const metadata = Buffer.concat([
-    tlv(0x2c7, uint32(1)),
+    tlv(0x2c7, uint32(requiredUInt32(fields, 0x29d7))),
     tlv(0x2be, uint32(appId)),
-    tlv(0x2bf, uint32(0)),
+    tlv(0x2bf, uint32(requiredUInt32(fields, 0x29cf))),
     tlv(0x2c0, Buffer.alloc(0)),
     tlv(0x2c1, Buffer.alloc(0)),
     tlv(0x2c2, uint16(0)),
@@ -69,7 +75,7 @@ function buildSimpleDownloadResponse(request: Buffer, plugin: Buffer): Buffer {
     tlv(0x2c5, createHash("md5").update(plugin).digest()),
     tlv(0x2c6, uint32(0)),
   ]);
-  return Buffer.concat([
+  const body = Buffer.concat([
     tlv(0x64, uint32(200)),
     tlv(0x65, uint32(productId)),
     tlv(0x6d, Buffer.from("00000000000000000001", "ascii")),
@@ -78,9 +84,17 @@ function buildSimpleDownloadResponse(request: Buffer, plugin: Buffer): Buffer {
     tlv(0x2c3, uint32(0)),
     tlv(0x2d1, plugin),
   ]);
+  return { contentType: "application/x-tar", body };
 }
 
-export async function startSimpleDownloadServer(plugin: Buffer): Promise<SimpleDownloadServer> {
+export function startSimpleDownloadServer(plugin: Buffer): Promise<SimpleDownloadServer> {
+  return startLocalHttpServer(request => buildSimpleDownloadReply(request, plugin));
+}
+
+/** 每个连接只应答首个请求；reply 抛错时直接断开连接。 */
+export async function startLocalHttpServer(
+  reply: (request: Buffer) => LocalHttpReply,
+): Promise<SimpleDownloadServer> {
   const requests: Buffer[] = [];
   const sockets = new Set<Socket>();
   const server: Server = createServer(socket => {
@@ -104,12 +118,12 @@ export async function startSimpleDownloadServer(plugin: Buffer): Promise<SimpleD
       const request = Buffer.from(buffered.subarray(0, requestLength));
       requests.push(request);
       try {
-        const responseBody = buildSimpleDownloadResponse(request, plugin);
+        const { contentType, body } = reply(request);
         const responseHead = Buffer.from(
-          `HTTP/1.1 200 OK\r\nContent-Type: application/x-tar\r\nContent-Length: ${responseBody.length}\r\nConnection: close\r\n\r\n`,
+          `HTTP/1.1 200 OK\r\nContent-Type: ${contentType}\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`,
           "ascii",
         );
-        socket.end(Buffer.concat([responseHead, responseBody]));
+        socket.end(Buffer.concat([responseHead, body]));
       } catch {
         socket.destroy();
       }

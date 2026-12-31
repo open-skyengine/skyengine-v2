@@ -1,14 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SkyEngineE2e, SkyEngineWorkspace } from "../engine-e2e.js";
+import {
+  BROWSER_DOWNLOADS,
+  browserDnsMap,
+  isBrowserPageLoaded,
+  startBrowserServer,
+  type BrowserServer,
+} from "../browser-server.js";
 import fs from "fs";
 
 describe("dota pixel flow", () => {
   let engine: SkyEngineE2e | undefined;
   let ws: SkyEngineWorkspace | undefined;
+  let browserServer: BrowserServer | undefined;
 
   afterEach(async () => {
     await engine?.close();
     engine = undefined;
+    await browserServer?.close();
+    browserServer = undefined;
     await ws?.dispose();
     ws = undefined;
   });
@@ -126,9 +136,10 @@ describe("dota pixel flow", () => {
     fs.rmSync(ws.path('mythroad/plugins/brwgui.mrp'), { force: true });
     fs.rmSync(ws.path('mythroad/plugins/brwmain.mrp'), { force: true });
     fs.rmSync(ws.path('mythroad/plugins/brwshell.mrp'), { force: true });
+    browserServer = await startBrowserServer();
     engine = await SkyEngineE2e.start("test/fixtures/dota.mrp", {
       workDir: ws.dir,
-      dnsMap: "10.0.0.172->159.75.119.124;rop.skymobiapp.com->159.75.119.124;spd.skymobiapp.com->159.75.119.124;proxy.51mrp.com->159.75.119.124;proxy2.51mrp.com->159.75.119.124"
+      dnsMap: browserDnsMap(browserServer)
     });
 
     await engine.delay(6000);
@@ -200,15 +211,13 @@ describe("dota pixel flow", () => {
         const after = await engine!.drawCount();
         const screen = await engine!.screen("browser-running");
         expect(after).toBeGreaterThan(before);
-        expect(screen.uniqueColorCount()).toBeGreaterThan(4);
-        // rgb(248, 252, 248)
-        expect(screen.pixel(120, 232)).toEqual([248, 252, 248]);
-        // rgb(80, 148, 216)
-        expect(screen.pixel(58, 309)).toEqual([80, 148, 216]);
+        expect(isBrowserPageLoaded(screen)).toBe(true);
       }, {
         timeout: 30_000,
         interval: 1_000
       })
+      expect(browserServer.downloads).toEqual(BROWSER_DOWNLOADS);
+      expect(browserServer.pages).toEqual(["http://app.51mrp.com:2080/wapstore/custom/371000"]);
     }
   });
 });
