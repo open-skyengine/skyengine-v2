@@ -2,6 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cpSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { SkyEngineE2e, SkyEngineWorkspace } from "../engine-e2e.js";
+import {
+  skymobiPayDnsMap,
+  startSkymobiPayServer,
+  type SkymobiPayServer,
+} from "../skymobi-pay-server.js";
 
 const CACHED_CHANNEL_SMS = Buffer.from(
   "000003f1000000093030303030303030360000044f000000040000000000" +
@@ -21,10 +26,13 @@ const CACHED_COMBO_SID = Buffer.from(
 describe("gzwdzjs 商城", () => {
   let engine: SkyEngineE2e | undefined;
   let ws: SkyEngineWorkspace | undefined;
+  let payServer: SkymobiPayServer | undefined;
 
   afterEach(async () => {
     await engine?.close();
     engine = undefined;
+    await payServer?.close();
+    payServer = undefined;
     await ws?.dispose();
     ws = undefined;
   });
@@ -43,8 +51,10 @@ describe("gzwdzjs 商城", () => {
     await writeFile(channel, CACHED_CHANNEL_SMS);
     // A cache newer than the installed package is reused instead of regenerated.
     expect((await stat(channel)).mtimeMs).toBeGreaterThan((await stat(app)).mtimeMs);
+    payServer = await startSkymobiPayServer();
     engine = await SkyEngineE2e.start(app, {
       workDir: ws.dir,
+      dnsMap: skymobiPayDnsMap(payServer),
     });
 
     await engine.delay(5_000);
@@ -169,6 +179,7 @@ describe("gzwdzjs 商城", () => {
     expect(await engine.waitForExit(5_000)).toBe(true);
 
     await engine.stop();
+    expect(payServer.requests.some(req => req.path === "/payOneAsTlv" || req.path === "/payOne")).toBe(true);
     const stderr = await readFile(engine.stderrPath, "utf8");
     expect(stderr).not.toMatch(/(?:MR|ARM) fault/);
   });
