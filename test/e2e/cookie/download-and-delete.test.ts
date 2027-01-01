@@ -221,7 +221,7 @@ describe("冒泡 v6110 下载与删除应用", () => {
     await vi.waitFor(() => {
       expect(server!.downloadRequests.length).toBeGreaterThanOrEqual(1);
       expect(existsSync(downloadedPath)).toBe(true);
-    }, { timeout: 15_000, intervalMs: 200 });
+    }, { timeout: 15_000, interval: 200 });
 
     // 等待“应用已经下载成功，是否启动？”提示弹出并取消启动。
     await engine.waitForScreen(isDownloadCompleteDialog, {
@@ -265,7 +265,7 @@ describe("冒泡 v6110 下载与删除应用", () => {
 
     await vi.waitFor(() => {
       expect(existsSync(downloadedPath)).toBe(false);
-    }, { timeout: 10_000, intervalMs: 200 });
+    }, { timeout: 10_000, interval: 200 });
 
     await engine.stop();
     const stderr = await readFile(engine.stderrPath, "utf8");
