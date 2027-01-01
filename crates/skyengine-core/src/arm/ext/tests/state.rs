@@ -2493,6 +2493,76 @@ fn netcfg_network_preference_query_keeps_caller_defaults() {
 }
 
 #[test]
+fn desktop_shortcut_notifications_report_unavailable_without_mutating_input() {
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let add_record = runtime.allocate(0x1d0, 4).unwrap();
+    let remove_record = runtime.allocate(8, 4).unwrap();
+    let stack = runtime.allocate(8, 4).unwrap();
+
+    let mut add_bytes = vec![0u8; 0x1d0];
+    add_bytes[..6].copy_from_slice(&[0x9e, 0xd1, 0x76, 0x7d, 0x68, 0xcb]);
+    add_bytes[0xc0..0xc4].copy_from_slice(&1u32.to_le_bytes());
+    add_bytes[0xc4..0xc8].copy_from_slice(&0x0004_d28fu32.to_le_bytes());
+    runtime.memory.write(add_record, &add_bytes).unwrap();
+
+    let mut remove_bytes = [0u8; 8];
+    remove_bytes[..4].copy_from_slice(&1u32.to_le_bytes());
+    remove_bytes[4..8].copy_from_slice(&0x0004_d28fu32.to_le_bytes());
+    runtime.memory.write(remove_record, &remove_bytes).unwrap();
+    runtime.memory.write(stack, &[0; 8]).unwrap();
+
+    let mut cpu = ArmCpu::new();
+    cpu.set_register(0, 0x000b_0001);
+    cpu.set_register(1, add_record.0);
+    cpu.set_register(2, 0x1d0);
+    cpu.set_register(3, 0);
+    cpu.set_register(13, stack.0);
+    runtime
+        .dispatch(38, 0, &mut cpu, &mut StubServices)
+        .unwrap();
+    assert_eq!(cpu.register(0) as i32, -1);
+    assert_eq!(runtime.memory.read(add_record, 0x1d0).unwrap(), add_bytes);
+
+    cpu.set_register(0, 0x000b_0002);
+    cpu.set_register(1, remove_record.0);
+    cpu.set_register(2, 8);
+    cpu.set_register(3, 0);
+    cpu.set_register(13, stack.0);
+    runtime
+        .dispatch(38, 0, &mut cpu, &mut StubServices)
+        .unwrap();
+    assert_eq!(cpu.register(0) as i32, -1);
+    assert_eq!(runtime.memory.read(remove_record, 8).unwrap(), remove_bytes);
+
+    // Other record sizes or non-null output/callback pointers stay rejected.
+    cpu.set_register(0, 0x000b_0001);
+    cpu.set_register(1, add_record.0);
+    cpu.set_register(2, 0x100);
+    let error = runtime
+        .dispatch(38, 0, &mut cpu, &mut StubServices)
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("unsupported platform slot 38 command 720897")
+    );
+
+    cpu.set_register(0, 0x000b_0002);
+    cpu.set_register(1, remove_record.0);
+    cpu.set_register(2, 8);
+    cpu.set_register(3, remove_record.0);
+    let error = runtime
+        .dispatch(38, 0, &mut cpu, &mut StubServices)
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("unsupported platform slot 38 command 720898")
+    );
+}
+
+#[test]
 fn platform_menu_data_query_reports_no_provider() {
     let mut runtime =
         ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();

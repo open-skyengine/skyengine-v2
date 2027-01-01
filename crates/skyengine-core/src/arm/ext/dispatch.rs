@@ -555,6 +555,26 @@ impl ExtRuntime {
                 {
                     cpu.set_register(0, u32::MAX)
                 }
+                // Optional app-store desktop shortcut add/remove notifications
+                // used by cookie_v6110 (冒泡) and sky_istore when installing
+                // (0x000b0001, 0x1d0-byte record) or removing (0x000b0002,
+                // 8-byte {type, appid} record) an MRP package. Callers pass no
+                // output or callback and ignore the return value; this profile
+                // has no native shortcut provider and reports unavailable.
+                command @ (0x000b_0001 | 0x000b_0002)
+                    if cpu.register(1) != 0
+                        && cpu.register(2) == if command == 0x000b_0001 { 0x1d0 } else { 8 }
+                        && cpu.register(3) == 0
+                        && self.memory.read_u32(GuestAddr(cpu.register(13)))? == 0
+                        && self
+                            .memory
+                            .read_u32(GuestAddr(cpu.register(13)).checked_add(4)?)?
+                            == 0 =>
+                {
+                    self.memory
+                        .read(GuestAddr(cpu.register(1)), cpu.register(2) as usize)?;
+                    cpu.set_register(0, u32::MAX)
+                }
                 // Optional vendor capability structure.
                 0x0007_0001 if cpu.register(1) == 0 && cpu.register(2) == 0 => {
                     self.return_unavailable_platform_extension(cpu)?
