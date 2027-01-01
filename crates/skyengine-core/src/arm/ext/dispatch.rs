@@ -1025,17 +1025,12 @@ impl ExtRuntime {
                 let source_x = self.memory.read_u32(stack.checked_add(12)?)? as usize;
                 let source_y = self.memory.read_u32(stack.checked_add(16)?)? as usize;
                 let source_stride = self.memory.read_u32(stack.checked_add(20)?)? as usize;
-                let draw_mode = match mode {
-                    0 => BitmapDrawMode::Or,
-                    2 => BitmapDrawMode::Copy,
-                    6 => BitmapDrawMode::Transparent(transparent_color),
-                    8 => BitmapDrawMode::Gray(transparent_color),
-                    _ => {
-                        return Err(Error::Abi(format!(
+                let draw_mode =
+                    BitmapDrawMode::from_rop(mode, transparent_color).ok_or_else(|| {
+                        Error::Abi(format!(
                             "unsupported bitmap drawing mode {mode} called by module {module}"
-                        )));
-                    }
-                };
+                        ))
+                    })?;
                 let source_end_y = source_y
                     .checked_add(height)
                     .ok_or_else(|| Error::Abi("bitmap source height overflow".into()))?;

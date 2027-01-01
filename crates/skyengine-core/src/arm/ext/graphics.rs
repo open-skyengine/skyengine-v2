@@ -1411,24 +1411,9 @@ impl ExtRuntime {
                     .zip(destination_row.as_chunks_mut::<2>().0.iter_mut())
                 {
                     let source = u16::from_le_bytes(*source);
-                    match mode {
-                        BitmapDrawMode::Or => {
-                            let destination_color =
-                                u16::from_le_bytes([destination[0], destination[1]]);
-                            destination
-                                .copy_from_slice(&(source | destination_color).to_le_bytes());
-                        }
-                        BitmapDrawMode::Transparent(transparent_color)
-                            if source != transparent_color =>
-                        {
-                            destination.copy_from_slice(&source.to_le_bytes());
-                        }
-                        BitmapDrawMode::Transparent(_) => {}
-                        BitmapDrawMode::Gray(transparent_color) if source != transparent_color => {
-                            destination.copy_from_slice(&grayscale_rgb565(source).to_le_bytes());
-                        }
-                        BitmapDrawMode::Gray(_) => {}
-                        BitmapDrawMode::Copy => unreachable!("copy rows are handled above"),
+                    let destination_color = u16::from_le_bytes([destination[0], destination[1]]);
+                    if let Some(blended) = mode.blend(source, destination_color) {
+                        destination.copy_from_slice(&blended.to_le_bytes());
                     }
                 }
                 self.memory.write(destination_address, &destination_row)?;
@@ -1473,15 +1458,15 @@ impl ExtRuntime {
         transparent_color: u16,
         module: usize,
     ) -> Result<()> {
-        let transparent_color = match transform.mode {
-            2 => None,
-            6 => Some(transparent_color),
-            mode => {
-                return Err(Error::Abi(format!(
-                    "unsupported transformed bitmap mode {mode} called by module {module}"
-                )));
-            }
-        };
+        let draw_mode = u32::try_from(transform.mode)
+            .ok()
+            .and_then(|mode| BitmapDrawMode::from_rop(mode, transparent_color))
+            .ok_or_else(|| {
+                Error::Abi(format!(
+                    "unsupported transformed bitmap mode {} called by module {module}",
+                    transform.mode
+                ))
+            })?;
         if width == 0 || height == 0 {
             return Ok(());
         }
@@ -1551,10 +1536,7 @@ impl ExtRuntime {
 
         for row in 0..height {
             for column in 0..width {
-                let color = pixels[row * width + column];
-                if Some(color) == transparent_color {
-                    continue;
-                }
+                let source_color = pixels[row * width + column];
                 let (transformed_x, transformed_y) = transform.apply(column as i64, row as i64);
                 let destination_x = i64::from(destination.x) + transformed_x - minimum_x;
                 let destination_y = i64::from(destination.y) + transformed_y - minimum_y;
@@ -1571,7 +1553,14 @@ impl ExtRuntime {
                     destination_x as usize,
                     destination_y as usize,
                 )?;
-                self.memory.write_u16(address, color)?;
+                let destination_color = if draw_mode.reads_destination() {
+                    self.memory.read_u16(address)?
+                } else {
+                    0
+                };
+                if let Some(blended) = draw_mode.blend(source_color, destination_color) {
+                    self.memory.write_u16(address, blended)?;
+                }
             }
         }
         Ok(())
@@ -1759,6 +1748,48 @@ fn grayscale_rgb565(color: u16) -> u16 {
     // deterministic integer BT.601 conversion for the platform implementation.
     let luminance = ((77 * red + 150 * green + 29 * blue + 128) >> 8) as i32;
     Framebuffer::rgb565(luminance, luminance, luminance)
+}
+
+impl BitmapDrawMode {
+    pub(super) fn from_rop(mode: u32, transparent_color: u16) -> Option<Self> {
+        match mode {
+            0 => Some(Self::Or),
+            1 => Some(Self::Xor),
+            2 => Some(Self::Copy),
+            3 => Some(Self::Not),
+            4 => Some(Self::MergeNot),
+            5 => Some(Self::AndNot),
+            6 => Some(Self::Transparent(transparent_color)),
+            7 => Some(Self::And),
+            8 => Some(Self::Gray(transparent_color)),
+            9 => Some(Self::Reverse(transparent_color)),
+            _ => None,
+        }
+    }
+
+    fn reads_destination(self) -> bool {
+        matches!(
+            self,
+            Self::Or | Self::Xor | Self::MergeNot | Self::AndNot | Self::And
+        )
+    }
+
+    fn blend(self, source: u16, destination: u16) -> Option<u16> {
+        match self {
+            Self::Or => Some(source | destination),
+            Self::Xor => Some(source ^ destination),
+            Self::Copy => Some(source),
+            Self::Not => Some(!source),
+            Self::MergeNot => Some(destination | !source),
+            Self::AndNot => Some(destination & !source),
+            Self::Transparent(transparent_color) => (source != transparent_color).then_some(source),
+            Self::And => Some(destination & source),
+            Self::Gray(transparent_color) => {
+                (source != transparent_color).then(|| grayscale_rgb565(source))
+            }
+            Self::Reverse(transparent_color) => (source != transparent_color).then_some(!source),
+        }
+    }
 }
 
 impl BitmapTransform {

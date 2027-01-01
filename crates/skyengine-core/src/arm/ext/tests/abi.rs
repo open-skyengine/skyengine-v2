@@ -137,6 +137,138 @@ fn bitmap_trap_mode_zero_ors_source_and_destination_pixels() {
 }
 
 #[test]
+fn bitmap_trap_supports_all_mythroad_rop_modes() {
+    struct RopCase {
+        mode: u32,
+        transparent: u16,
+        source: [u16; 2],
+        dest: [u16; 2],
+        expected: [u16; 2],
+    }
+
+    let cases = [
+        // mode 1: BM_XOR (src ^ dst)
+        RopCase {
+            mode: 1,
+            transparent: 0,
+            source: [0x0f0f, 0xf000],
+            dest: [0x00f0, 0x0f00],
+            expected: [0x0fff, 0xff00],
+        },
+        RopCase {
+            mode: 1,
+            transparent: 0,
+            source: [0x0f0f, 0xf000],
+            dest: [0x0fff, 0xff00],
+            expected: [0x00f0, 0x0f00],
+        },
+        // mode 3: BM_NOT (!src)
+        RopCase {
+            mode: 3,
+            transparent: 0,
+            source: [0x0f0f, 0x0000],
+            dest: [0x1234, 0x5678],
+            expected: [!0x0f0f, !0x0000],
+        },
+        // mode 4: BM_MERGENOT (dst | !src)
+        RopCase {
+            mode: 4,
+            transparent: 0,
+            source: [0x0f0f, 0xff00],
+            dest: [0x00f0, 0x0f00],
+            expected: [0xf0f0 | 0x00f0, 0x00ff | 0x0f00],
+        },
+        // mode 5: BM_ANDNOT (dst & !src)
+        RopCase {
+            mode: 5,
+            transparent: 0,
+            source: [0x00ff, 0xf000],
+            dest: [0x0fff, 0xffff],
+            expected: [0x0f00, 0x0fff],
+        },
+        // mode 7: BM_AND (dst & src)
+        RopCase {
+            mode: 7,
+            transparent: 0,
+            source: [0x0ff0, 0xf00f],
+            dest: [0x00ff, 0xff00],
+            expected: [0x00f0, 0xf000],
+        },
+        // mode 9: BM_REVERSE (src != trans ? !src : dst)
+        RopCase {
+            mode: 9,
+            transparent: 0x1234,
+            source: [0x1234, 0x0f0f],
+            dest: [0xaaaa, 0xbbbb],
+            expected: [0xaaaa, !0x0f0f],
+        },
+    ];
+
+    for case in cases {
+        let mut runtime =
+            ExtRuntime::new(2, 1, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+        runtime.memory.write_u16(SCREEN_BASE, case.dest[0]).unwrap();
+        runtime
+            .memory
+            .write_u16(SCREEN_BASE.checked_add(2).unwrap(), case.dest[1])
+            .unwrap();
+        let source = runtime.allocate(4, 2).unwrap();
+        runtime.memory.write_u16(source, case.source[0]).unwrap();
+        runtime
+            .memory
+            .write_u16(source.checked_add(2).unwrap(), case.source[1])
+            .unwrap();
+        let stack = runtime.allocate(24, 4).unwrap();
+        for (index, value) in [1_u32, case.mode, u32::from(case.transparent), 0, 0, 2]
+            .into_iter()
+            .enumerate()
+        {
+            runtime
+                .memory
+                .write_u32(stack.checked_add((index * 4) as u32).unwrap(), value)
+                .unwrap();
+        }
+        let mut cpu = ArmCpu::new();
+        cpu.set_register(0, source.0);
+        cpu.set_register(3, 2);
+        cpu.set_register(13, stack.0);
+
+        runtime
+            .dispatch(120, 0, &mut cpu, &mut StubServices)
+            .unwrap();
+
+        assert_eq!(
+            read_bitmap_pixels(&runtime, SCREEN_BASE, 2, 1),
+            case.expected,
+            "mode {} failed",
+            case.mode
+        );
+    }
+
+    let mut runtime =
+        ExtRuntime::new(2, 1, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let source = runtime.allocate(4, 2).unwrap();
+    let stack = runtime.allocate(24, 4).unwrap();
+    for (index, value) in [1_u32, 10, 0, 0, 0, 2].into_iter().enumerate() {
+        runtime
+            .memory
+            .write_u32(stack.checked_add((index * 4) as u32).unwrap(), value)
+            .unwrap();
+    }
+    let mut cpu = ArmCpu::new();
+    cpu.set_register(0, source.0);
+    cpu.set_register(3, 2);
+    cpu.set_register(13, stack.0);
+    let error = runtime
+        .dispatch(120, 0, &mut cpu, &mut StubServices)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Abi(message) if message.contains("unsupported bitmap drawing mode 10")
+    ));
+}
+
+#[test]
 fn bitmap_trap_draws_into_the_active_screen_buffer() {
     let mut runtime =
         ExtRuntime::new(2, 1, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();

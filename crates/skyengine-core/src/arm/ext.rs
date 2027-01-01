@@ -646,9 +646,15 @@ struct BitmapPixels {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BitmapDrawMode {
     Or,
+    Xor,
     Copy,
+    Not,
+    MergeNot,
+    AndNot,
     Transparent(u16),
+    And,
     Gray(u16),
+    Reverse(u16),
 }
 
 #[derive(Clone, Copy, Debug)]
