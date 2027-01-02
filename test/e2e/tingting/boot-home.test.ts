@@ -66,5 +66,35 @@ describe("听听音阅 v2104", () => {
       timeoutMs: 5_000,
       intervalMs: 100,
     });
+
+    // 重新打开“选项”菜单，点击左下角“退出”并按左软键确认退出；
+    // 未播放歌曲时全局播放器类型为默认 0（MIDI），退出流程会依次调用
+    // mr_platEx(2070) / mr_platEx(2080)，随后进入退出推广弹窗；按右软键“取消”正常退出。
+    await engine.key("SOFTRIGHT");
+    await engine.waitForScreen(
+      (screen) => screen.pixel(180, 260).toString() !== home.pixel(180, 260).toString(),
+      {
+        name: "tingting-options-menu-exit",
+        timeoutMs: 5_000,
+        intervalMs: 100,
+      },
+    );
+    await engine.click(40, 275);
+    await engine.delay(200);
+    await engine.key("SOFTLEFT");
+    // 确认退出后进入浅蓝底栏的退出推广弹窗，而非在 2070/2080 处崩溃退出
+    await engine.waitForScreen(
+      (screen) => {
+        const [r, g, b] = screen.pixel(120, 310);
+        return r < 40 && g > 100 && b > 170;
+      },
+      {
+        name: "tingting-exit-promo",
+        timeoutMs: 5_000,
+        intervalMs: 100,
+      },
+    );
+    await engine.key("SOFTRIGHT", { waitForDraw: false });
+    expect(await engine.waitForExit(5_000)).toBe(true);
   });
 });

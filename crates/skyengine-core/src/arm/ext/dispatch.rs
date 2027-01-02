@@ -443,11 +443,13 @@ impl ExtRuntime {
                     }
                     cpu.set_register(0, 0);
                 }
-                // Stops and releases the file-backed multimedia player. Talkcat
-                // issues both transitions before starting its face interaction.
-                // The host has no separate prepared-player handle, so both
-                // transitions idempotently clear the active sink.
-                2_073 | 2_083
+                // Stops and releases the file-backed multimedia player (2073/2083
+                // for MR_SOUND_MP3, used by talkcat before face interaction;
+                // 2070/2080 for MR_SOUND_MIDI, issued by tingting_v2104 when
+                // stopping or exiting while its player sound type is still at its
+                // default 0). The host has no separate prepared-player handle, so
+                // these transitions idempotently clear the active sink.
+                2_070 | 2_080 | 2_073 | 2_083
                     if cpu.register(1) == 0
                         && cpu.register(2) == 0
                         && cpu.register(3) == 0

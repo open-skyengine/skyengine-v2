@@ -499,6 +499,16 @@ fn assert_platform_player_stop_command(command: u32) {
 }
 
 #[test]
+fn platform_command_2070_stops_playback_and_whitelists_only_the_parameterless_form() {
+    assert_platform_player_stop_command(2_070);
+}
+
+#[test]
+fn platform_command_2080_releases_playback_and_whitelists_only_the_parameterless_form() {
+    assert_platform_player_stop_command(2_080);
+}
+
+#[test]
 fn platform_command_2073_stops_playback_and_whitelists_only_the_parameterless_form() {
     assert_platform_player_stop_command(2_073);
 }
