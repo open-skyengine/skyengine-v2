@@ -976,6 +976,70 @@ fn phone_sys_sound_datetime_c2u_and_store_apis_work() {
     assert_eq!(sound_play[0].number(), Some(0.0));
     let sound_stop = vm.call_native("SoundStop", &[]).unwrap();
     assert_eq!(sound_stop[0].number(), Some(0.0));
+    let sound_unload = vm
+        .call_native(
+            "SoundSet",
+            &[Value::Number(1.0), bytes(b"*"), Value::Number(0.0)],
+        )
+        .unwrap();
+    assert_eq!(sound_unload[0].number(), Some(0.0));
+    assert_eq!(
+        vm.call_native("SoundPlay", &[Value::Number(1.0), Value::Boolean(false)])
+            .unwrap()[0]
+            .number(),
+        Some(-1.0)
+    );
+
+    // BitmapLoad(id, "*", 0, 0, 0, 0, 0) unloads bitmap slot without failing on zero width
+    vm.call_native(
+        "BitmapLoad",
+        &[
+            Value::Number(1.0),
+            bytes(b"*"),
+            Value::Number(0.0),
+            Value::Number(0.0),
+            Value::Number(0.0),
+            Value::Number(0.0),
+            Value::Number(0.0),
+        ],
+    )
+    .unwrap();
+
+    // gui.e_create / gui.e_gettext / gui.e_release + host text/key routing
+    let Value::Table(gui) = vm.global(b"gui") else {
+        panic!("gui global should be a table");
+    };
+    assert!(
+        gui.borrow()
+            .get(&bytes(b"e_create"))
+            .raw_equal(&Value::Native("gui_e_create"))
+    );
+    let handle = vm
+        .call_native(
+            "gui_e_create",
+            &[
+                bytes(&[0x00, 0x51, 0x00, 0x00]),
+                bytes(&[0x00, 0x31, 0x00, 0x32, 0x00, 0x00]),
+                Value::Number(1.0),
+                Value::Number(10.0),
+            ],
+        )
+        .unwrap()[0]
+        .number()
+        .unwrap();
+    assert_eq!(vm.host.active_editor_text().as_deref(), Some("12"));
+    assert_eq!(vm.host.route_text_input("123456").unwrap(), Some((6, 0, 0)));
+    let text = vm
+        .call_native("gui_e_gettext", &[Value::Number(handle)])
+        .unwrap();
+    assert!(text[0].raw_equal(&bytes(&[
+        0x00, 0x31, 0x00, 0x32, 0x00, 0x33, 0x00, 0x34, 0x00, 0x35, 0x00, 0x36, 0x00, 0x00
+    ])));
+    assert_eq!(vm.host.route_key_event(18, true).unwrap(), Some((6, 1, 0)));
+    assert_eq!(vm.host.route_key_event(18, false).unwrap(), None);
+    vm.call_native("gui_e_release", &[Value::Number(handle)])
+        .unwrap();
+    assert_eq!(vm.host.active_editor_text(), None);
 
     // _store.store / _store.load round-trip
     let original = Table::new();

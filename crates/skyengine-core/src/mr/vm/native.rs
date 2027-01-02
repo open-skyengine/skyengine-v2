@@ -159,6 +159,23 @@ impl MrVm {
             .borrow_mut()
             .set(bytes(b"_store"), Value::Table(store));
 
+        let gui = Table::new();
+        for (name, native) in [
+            ("e_create", "gui_e_create"),
+            ("e_gettext", "gui_e_gettext"),
+            ("e_release", "gui_e_release"),
+            ("d_release", "gui_d_release"),
+            ("m_setitem", "gui_m_setitem"),
+            ("m_update", "gui_m_update"),
+            ("m_release", "gui_m_release"),
+        ] {
+            gui.borrow_mut()
+                .set(bytes(name.as_bytes()), Value::Native(native));
+        }
+        self.globals
+            .borrow_mut()
+            .set(bytes(b"gui"), Value::Table(gui));
+
         self.globals
             .borrow_mut()
             .set(bytes(b"socket"), Value::Table(self.host.socket_library()));

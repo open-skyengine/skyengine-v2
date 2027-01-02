@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
     io::{Cursor, Read, Seek, SeekFrom, Write},
@@ -58,6 +58,11 @@ struct BlitRegion {
 struct DirectorySearch {
     entries: Vec<Arc<[u8]>>,
     next: usize,
+}
+
+struct MrEditor {
+    max_code_units: usize,
+    text: Vec<u16>,
 }
 
 enum NativeFile {
@@ -120,6 +125,10 @@ pub(crate) struct MrHost {
     socket_library: TableRef,
     mr_sockets: BTreeMap<i32, network::MrSocket>,
     next_mr_socket_handle: i32,
+    mr_editors: BTreeMap<i32, MrEditor>,
+    active_mr_editors: Vec<i32>,
+    next_mr_editor_handle: i32,
+    suppressed_mr_ui_key_releases: BTreeSet<i32>,
     mr_timer_interval: Option<Duration>,
     mr_timer_deadline: Option<Instant>,
     mr_timer_callback: Option<Arc<[u8]>>,
@@ -174,6 +183,10 @@ impl MrHost {
             socket_library: network::socket_library(),
             mr_sockets: BTreeMap::new(),
             next_mr_socket_handle: 1,
+            mr_editors: BTreeMap::new(),
+            active_mr_editors: Vec::new(),
+            next_mr_editor_handle: 1,
+            suppressed_mr_ui_key_releases: BTreeSet::new(),
             mr_timer_interval: None,
             mr_timer_deadline: None,
             mr_timer_callback: None,
@@ -258,6 +271,12 @@ impl MrHost {
             "SoundPlay" => self.sound_play(args),
             "SoundStop" => {
                 self.audio.stop_sound()?;
+                Ok(vec![Value::Number(0.0)])
+            }
+            "gui_e_create" => self.gui_e_create(args),
+            "gui_e_gettext" => self.gui_e_gettext(args),
+            "gui_e_release" => self.gui_e_release(args),
+            "gui_d_release" | "gui_m_setitem" | "gui_m_update" | "gui_m_release" => {
                 Ok(vec![Value::Number(0.0)])
             }
             "sys_find_start" => self.find_start(args),
@@ -596,6 +615,20 @@ impl MrHost {
 
     pub fn route_key_event(&mut self, code: i32, pressed: bool) -> Result<Option<(i32, i32, i32)>> {
         let Some(mut runtime) = self.ext_runtime.take() else {
+            if !pressed && self.suppressed_mr_ui_key_releases.remove(&code) {
+                return Ok(None);
+            }
+            if !self.active_mr_editors.is_empty() {
+                if !pressed {
+                    return Ok(None);
+                }
+                self.suppressed_mr_ui_key_releases.insert(code);
+                return Ok(match code {
+                    17 | 20 => Some((6, 0, 0)),
+                    16 | 18 => Some((6, 1, 0)),
+                    _ => None,
+                });
+            }
             return Ok(Some((if pressed { 0 } else { 1 }, code, 0)));
         };
         let result = {
@@ -625,6 +658,9 @@ impl MrHost {
         pressed: bool,
     ) -> Result<Option<(i32, i32, i32)>> {
         let Some(mut runtime) = self.ext_runtime.take() else {
+            if !self.active_mr_editors.is_empty() {
+                return Ok(None);
+            }
             return Ok(Some((if pressed { 2 } else { 3 }, x, y)));
         };
         let result = {
@@ -656,7 +692,22 @@ impl MrHost {
 
     pub fn route_text_input(&mut self, text: &str) -> Result<Option<(i32, i32, i32)>> {
         let Some(mut runtime) = self.ext_runtime.take() else {
-            return Ok(None);
+            let Some(&handle) = self.active_mr_editors.last() else {
+                return Ok(None);
+            };
+            if let Some(editor) = self.mr_editors.get_mut(&handle) {
+                let mut units = Vec::with_capacity(text.len().min(editor.max_code_units));
+                for character in text.chars() {
+                    let required = character.len_utf16();
+                    if units.len().saturating_add(required) > editor.max_code_units {
+                        break;
+                    }
+                    let mut encoded = [0_u16; 2];
+                    units.extend_from_slice(character.encode_utf16(&mut encoded));
+                }
+                editor.text = units;
+            }
+            return Ok(Some((6, 0, 0)));
         };
         let result = runtime.route_text_input(text);
         self.ext_runtime = Some(runtime);
@@ -664,9 +715,13 @@ impl MrHost {
     }
 
     pub fn active_editor_text(&self) -> Option<String> {
-        self.ext_runtime
-            .as_ref()
-            .and_then(ExtRuntime::active_editor_text)
+        if let Some(runtime) = self.ext_runtime.as_ref() {
+            return runtime.active_editor_text();
+        }
+        let handle = self.active_mr_editors.last()?;
+        self.mr_editors
+            .get(handle)
+            .map(|editor| String::from_utf16_lossy(&editor.text))
     }
 
     pub fn motion_active(&self) -> bool {
@@ -877,6 +932,10 @@ impl MrHost {
         self.socket_library = network::socket_library();
         self.mr_sockets.clear();
         self.next_mr_socket_handle = 1;
+        self.mr_editors.clear();
+        self.active_mr_editors.clear();
+        self.next_mr_editor_handle = 1;
+        self.suppressed_mr_ui_key_releases.clear();
         self.mr_timer_interval = None;
         self.mr_timer_deadline = None;
         self.mr_timer_callback = None;
@@ -891,6 +950,10 @@ impl MrHost {
     fn bitmap_load(&mut self, args: &[Value]) -> Result<()> {
         let id = integer(args.first())?;
         let name = value_bytes(args.get(1))?;
+        if name.as_ref() == b"*" {
+            self.bitmaps.remove(&id);
+            return Ok(());
+        }
         let width = positive_usize(args.get(4), "bitmap width")?;
         let height = positive_usize(args.get(5), "bitmap height")?;
         let raw = self.read_active_pack_resource(&name)?;
@@ -1125,6 +1188,10 @@ impl MrHost {
     fn sound_set(&mut self, args: &[Value]) -> Result<Vec<Value>> {
         let id = integer(args.first())?;
         let name = value_bytes(args.get(1))?;
+        if name.as_ref() == b"*" {
+            self.sounds.remove(&id);
+            return Ok(vec![Value::Number(0.0)]);
+        }
         let raw_type = u32::try_from(integer(args.get(2))?).map_err(|_| {
             crate::Error::Platform("SoundSet sound type must be non-negative".into())
         })?;
@@ -1148,6 +1215,76 @@ impl MrHost {
         };
         let succeeded = self.audio.play_sound(*sound_type, data, looped).is_ok();
         Ok(vec![Value::Number(if succeeded { 0.0 } else { -1.0 })])
+    }
+
+    fn gui_e_create(&mut self, args: &[Value]) -> Result<Vec<Value>> {
+        let raw_text = args
+            .get(1)
+            .and_then(Value::bytes)
+            .unwrap_or_else(|| Arc::from(&b""[..]));
+        let max_code_units = args
+            .get(3)
+            .map(|value| nonnegative_usize(Some(value), "editor max size"))
+            .transpose()?
+            .unwrap_or(256)
+            .min(4096);
+        let mut text = Vec::new();
+        for chunk in raw_text.as_chunks::<2>().0 {
+            let unit = u16::from_be_bytes([chunk[0], chunk[1]]);
+            if unit == 0 {
+                break;
+            }
+            if text.len() >= max_code_units {
+                break;
+            }
+            text.push(unit);
+        }
+        let start = self.next_mr_editor_handle;
+        let handle = loop {
+            let handle = self.next_mr_editor_handle;
+            self.next_mr_editor_handle = self
+                .next_mr_editor_handle
+                .checked_add(1)
+                .filter(|next| *next > 0)
+                .unwrap_or(1);
+            if !self.mr_editors.contains_key(&handle) {
+                break handle;
+            }
+            if self.next_mr_editor_handle == start {
+                return Err(crate::Error::ResourceLimit(
+                    "no MR editor handles are available".into(),
+                ));
+            }
+        };
+        self.mr_editors.insert(
+            handle,
+            MrEditor {
+                max_code_units,
+                text,
+            },
+        );
+        self.active_mr_editors.push(handle);
+        Ok(vec![Value::Number(f64::from(handle))])
+    }
+
+    fn gui_e_gettext(&self, args: &[Value]) -> Result<Vec<Value>> {
+        let handle = integer(args.first())?;
+        let Some(editor) = self.mr_editors.get(&handle) else {
+            return Ok(vec![bytes(&[0, 0])]);
+        };
+        let mut output = Vec::with_capacity((editor.text.len() + 1) * 2);
+        for unit in &editor.text {
+            output.extend_from_slice(&unit.to_be_bytes());
+        }
+        output.extend_from_slice(&[0, 0]);
+        Ok(vec![Value::Bytes(output.into())])
+    }
+
+    fn gui_e_release(&mut self, args: &[Value]) -> Result<Vec<Value>> {
+        let handle = integer(args.first())?;
+        self.mr_editors.remove(&handle);
+        self.active_mr_editors.retain(|active| *active != handle);
+        Ok(vec![Value::Number(0.0)])
     }
 
     fn string_command(&mut self, args: &[Value]) -> Result<Vec<Value>> {
