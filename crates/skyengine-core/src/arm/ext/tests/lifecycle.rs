@@ -683,3 +683,96 @@ fn helper_calls_report_error_when_guest_heap_is_exhausted() {
         Err(Error::ArmFault(message)) if message.contains("guest heap exhausted while allocating 12 bytes")
     ));
 }
+
+#[test]
+fn active_image_ro_alias_translates_ads_ro_reads_in_static_and_dynamic_images() {
+    // Static image RO layout (after 8-byte MRPGCMAP header):
+    //   0x00: ldr r1, [pc, #0x08]   ; r1 = 0x0008_0014 (unrelocated RO ptr to "aux\0")
+    //   0x04: ldr r0, [r1], #4      ; faults on 0x0008_0014, recovers from static RO + 0x14
+    //   0x08: bx lr
+    //   0x0c: 0x0008_0014           ; literal pool (unrelocated RO address)
+    //   0x10: 0x0000_0000           ; padding
+    //   0x14: b"aux\0"
+    let static_words = [
+        0xe59f_1004_u32, // ldr r1, [pc, #4] -> [0x00 + 8 + 4] = [0x0c]
+        0xe491_0004_u32, // ldr r0, [r1], #4
+        0xe12f_ff1e_u32, // bx lr
+        ADS_DEFAULT_RO_BASE + 0x14,
+        0,
+        u32::from_le_bytes(*b"aux\0"),
+    ];
+    let mut static_image = b"MRPGCMAP".to_vec();
+    static_image.extend(static_words.into_iter().flat_map(u32::to_le_bytes));
+
+    let mut runtime =
+        ExtRuntime::new(8, 8, b"test.mrp", b"start.mr", DEFAULT_HEAP_LEN as u32).unwrap();
+    let result = runtime
+        .load_and_call_entry(&static_image, 0, &mut StubServices)
+        .unwrap();
+    assert_eq!(result as u32, u32::from_le_bytes(*b"aux\0"));
+
+    // Dynamic image in guest heap with its own RO payload at the same ADS offset 0x14 ("m625"):
+    let dynamic_words = [
+        0xe59f_1004_u32, // ldr r1, [pc, #4] -> [0x0c]
+        0xe491_0004_u32, // ldr r0, [r1], #4
+        0xe12f_ff1e_u32, // bx lr
+        ADS_DEFAULT_RO_BASE + 0x14,
+        0,
+        u32::from_le_bytes(*b"m625"),
+    ];
+    let mut dynamic_image = vec![0_u8; 8]; // 8-byte loader header overwritten with [table, param]
+    dynamic_image.extend(dynamic_words.into_iter().flat_map(u32::to_le_bytes));
+    let dynamic_base = runtime
+        .allocate_guest_block(dynamic_image.len())
+        .unwrap()
+        .unwrap();
+    runtime.memory.write(dynamic_base, &dynamic_image).unwrap();
+    runtime
+        .memory
+        .add_permissions(dynamic_base, dynamic_image.len(), Permissions::EXECUTE)
+        .unwrap();
+    runtime.modules[0]
+        .dynamic_executable_ranges
+        .push(DynamicExecutableImageSlot(Some(DynamicExecutableImage {
+            id: 0,
+            intervals: vec![ExecutableRange {
+                base: dynamic_base,
+                len: dynamic_image.len(),
+            }],
+            module_parameter: None,
+            compact_repeating_timers: Vec::new(),
+        })));
+    let dynamic_entry = dynamic_base.checked_add(8).unwrap();
+    let dynamic_result = runtime
+        .call_guest(
+            GuestFunction {
+                module: 0,
+                address: dynamic_entry.0,
+                expected_image: Some(ExecutableImage::Dynamic(0)),
+                captured_r9: None,
+            },
+            [0; 4],
+            &[],
+            &mut StubServices,
+        )
+        .unwrap();
+    assert_eq!(dynamic_result as u32, u32::from_le_bytes(*b"m625"));
+
+    // Out-of-bounds read and write to ADS_DEFAULT_RO_BASE must still fault.
+    let write_words = [
+        0xe59f_1004_u32, // ldr r1, [pc, #4]
+        0xe581_0000_u32, // str r0, [r1] -> must fault!
+        0xe12f_ff1e_u32, // bx lr
+        ADS_DEFAULT_RO_BASE + 0x10,
+        0,
+    ];
+    let mut write_image = b"MRPGCMAP".to_vec();
+    write_image.extend(write_words.into_iter().flat_map(u32::to_le_bytes));
+    let write_error = runtime
+        .load_and_call_entry(&write_image, 0, &mut StubServices)
+        .unwrap_err();
+    assert!(
+        write_error.to_string().contains("unmapped guest access"),
+        "unexpected error: {write_error}"
+    );
+}

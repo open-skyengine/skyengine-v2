@@ -120,6 +120,11 @@ const BITMAP_ENTRY_SIZE: u32 = 16;
 const SCREEN_BITMAP_ID: u32 = 30;
 const TRAP_BASE: u32 = 0xff00_0000;
 const RETURN_SENTINEL: u32 = 0xffff_ff00;
+/// ADS 1.2 default `-ro-base` used by Sky-Mobi Mythroad SDK builds. Some legacy
+/// EXT modules initialize RW pointer tables with raw link-time RO addresses
+/// (e.g. `0x0008_0000 + ro_offset`) because RWPI images carry no relocation
+/// table; on real MTK handsets those reads hit NOR Flash without faulting.
+const ADS_DEFAULT_RO_BASE: u32 = 0x0008_0000;
 const ROM_FLOAT_FORMATTER_KIND: [u32; 2] = [0x65, 0x66];
 const ROM_FLOAT_FORMATTER_STATE_LEN: usize = 32;
 const ROM_FLOAT_FORMATTER_MAX_PRECISION: u32 = 18;
@@ -480,6 +485,22 @@ impl ModuleContext {
             base: self.base,
             len: self.len,
         }
+    }
+
+    fn executable_range_at(&self, address: u32, instruction_len: usize) -> Option<ExecutableRange> {
+        if self.image_range().contains(address, instruction_len) {
+            return Some(self.image_range());
+        }
+        self.dynamic_executable_ranges
+            .iter()
+            .filter_map(DynamicExecutableImageSlot::as_ref)
+            .find_map(|image| {
+                image
+                    .intervals
+                    .iter()
+                    .copied()
+                    .find(|range| range.contains(address, instruction_len))
+            })
     }
 
     fn executable_image(&self, function: u32) -> Option<(ExecutableImage, u32)> {
@@ -3050,6 +3071,7 @@ impl ExtRuntime {
             mut instruction_count,
         } = execution;
         let trace_arm = std::env::var_os("SKYENGINE_TRACE_ARM").is_some();
+        let mut active_ro_image: Option<ExecutableRange> = None;
         while instruction_count < INSTRUCTION_BUDGET {
             let pc = cpu.pc().0;
             if let Some(return_to_thumb) = entered_guest_call.take()
@@ -3089,6 +3111,7 @@ impl ExtRuntime {
                 }
                 let return_address = cpu.register(14);
                 self.refresh_legacy_heap_aliases(function.module, &mut cpu)?;
+                active_ro_image = None;
                 cpu.set_pc(return_address);
                 if self.try_dispatch_legacy_rom_call(function.module, &mut cpu)? {
                     instruction_count += 1;
@@ -3125,7 +3148,16 @@ impl ExtRuntime {
             }
             let previous_lr = cpu.register(14);
             let previous_thumb = cpu.is_thumb();
-            let sequential_pc = pc.wrapping_add(if previous_thumb { 2 } else { 4 });
+            let instruction_len = if previous_thumb { 2 } else { 4 };
+            let sequential_pc = pc.wrapping_add(instruction_len as u32);
+            if !active_ro_image.is_some_and(|range| range.contains(pc, instruction_len)) {
+                active_ro_image = self.sync_active_image_ro_alias(
+                    function.module,
+                    &mut cpu,
+                    pc,
+                    instruction_len,
+                )?;
+            }
             if let Err(error) = cpu.step(&mut self.memory) {
                 // Recover the rare legacy MTK ROM stubs that sit in an
                 // unmapped region by replaying the dispatch before bubbling
@@ -3349,6 +3381,31 @@ impl ExtRuntime {
         cpu.set_register(0, written.saturating_sub(1) as u32);
         cpu.set_pc(return_address);
         Ok(true)
+    }
+
+    /// Keep the CPU's read-only data alias aligned with the currently executing
+    /// EXT image's RO payload (`image.base + 8`) for ADS 1.2 `-ro-base 0x0008_0000`
+    /// link-time pointers.
+    fn sync_active_image_ro_alias(
+        &self,
+        module: usize,
+        cpu: &mut ArmCpu,
+        pc: u32,
+        instruction_len: usize,
+    ) -> Result<Option<ExecutableRange>> {
+        let range = self
+            .modules
+            .get(module)
+            .and_then(|context| context.executable_range_at(pc, instruction_len));
+        let alias = match range {
+            Some(range) if range.len > 8 => {
+                let ro_base = range.base.checked_add(8)?;
+                Some((GuestAddr(ADS_DEFAULT_RO_BASE), ro_base, range.len - 8))
+            }
+            _ => None,
+        };
+        cpu.set_read_only_data_alias(alias)?;
+        Ok(range)
     }
 
     fn platform_data_slot_address(&self, slot: u32) -> Result<GuestAddr> {

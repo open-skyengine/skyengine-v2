@@ -358,6 +358,62 @@ fn data_address_aliases_reject_overlapping_source_ranges() {
 }
 
 #[test]
+fn read_only_data_alias_translates_reads_only_and_rejects_writes() {
+    // 0: ldr r1, [r0], #4
+    // 1: ldrh r2, [r0]
+    // 2: ldrb r3, [r0, #2]
+    // 3: str r1, [r0]
+    let mut memory = code_memory(&[0xe490_1004, 0xe1d0_20b0, 0xe5d0_3002, 0xe580_1000]);
+    memory
+        .map(
+            GuestAddr(0x2000_3000),
+            8,
+            Permissions::READ_WRITE,
+            "aliased ro data",
+        )
+        .unwrap();
+    memory
+        .write_u32(GuestAddr(0x2000_3000), 0x1122_3344)
+        .unwrap();
+    memory
+        .write_u32(GuestAddr(0x2000_3004), 0x5566_7788)
+        .unwrap();
+
+    let mut cpu = ArmCpu::new();
+    assert!(
+        cpu.set_read_only_data_alias(Some((GuestAddr(0x0008_0000), GuestAddr(0x2000_3000), 0)))
+            .is_err()
+    );
+    cpu.set_read_only_data_alias(Some((GuestAddr(0x0008_0000), GuestAddr(0x2000_3000), 8)))
+        .unwrap();
+    cpu.set_pc(0x1000);
+    cpu.set_register(0, 0x0008_0000);
+
+    cpu.step(&mut memory).unwrap();
+    assert_eq!(cpu.register(1), 0x1122_3344);
+    assert_eq!(cpu.register(0), 0x0008_0004);
+
+    cpu.step(&mut memory).unwrap();
+    assert_eq!(cpu.register(2), 0x7788);
+
+    cpu.step(&mut memory).unwrap();
+    assert_eq!(cpu.register(3), 0x66);
+
+    let write_error = cpu.step(&mut memory).unwrap_err();
+    assert!(write_error.to_string().contains("unmapped guest access"));
+    assert_eq!(
+        memory.read_u32(GuestAddr(0x2000_3004)).unwrap(),
+        0x5566_7788
+    );
+
+    cpu.set_read_only_data_alias(None).unwrap();
+    cpu.set_pc(0x1000);
+    cpu.set_register(0, 0x0008_0000);
+    let read_error = cpu.step(&mut memory).unwrap_err();
+    assert!(read_error.to_string().contains("unmapped guest access"));
+}
+
+#[test]
 fn thumb_semihosting_character_write_validates_its_input() {
     let mut memory = thumb_code_memory(&[0xdfab, 0xdfab, 0xdf00]);
     memory

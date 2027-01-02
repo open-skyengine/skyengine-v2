@@ -24,6 +24,7 @@ pub struct ArmCpu {
     semihosting_exit_reason: Option<u32>,
     legacy_null_data: Option<[u8; LEGACY_NULL_DATA_LEN as usize]>,
     data_address_aliases: Vec<DataAddressAlias>,
+    read_only_data_alias: Option<DataAddressAlias>,
 }
 
 impl Default for ArmCpu {
@@ -44,6 +45,7 @@ impl ArmCpu {
             semihosting_exit_reason: None,
             legacy_null_data: None,
             data_address_aliases: Vec::new(),
+            read_only_data_alias: None,
         }
     }
 
@@ -123,6 +125,38 @@ impl ArmCpu {
             }
         }
         self.data_address_aliases = validated;
+        Ok(())
+    }
+
+    /// Set or clear a single read-only data alias consulted only when a guest
+    /// load targets an unmapped address. Writes and instruction fetches never
+    /// use this alias.
+    pub fn set_read_only_data_alias(
+        &mut self,
+        alias: Option<(GuestAddr, GuestAddr, usize)>,
+    ) -> Result<()> {
+        self.read_only_data_alias = match alias {
+            None => None,
+            Some((source, target, len)) => {
+                if len == 0 {
+                    return Err(Error::ArmFault(
+                        "read-only data alias cannot be empty".into(),
+                    ));
+                }
+                let source_end = u64::from(source.0) + len as u64;
+                let target_end = u64::from(target.0) + len as u64;
+                if source_end > u64::from(u32::MAX) + 1 || target_end > u64::from(u32::MAX) + 1 {
+                    return Err(Error::ArmFault(
+                        "read-only data alias exceeds the 32-bit address space".into(),
+                    ));
+                }
+                Some(DataAddressAlias {
+                    source,
+                    target,
+                    len,
+                })
+            }
+        };
         Ok(())
     }
 
@@ -1067,7 +1101,7 @@ impl ArmCpu {
         if let Some(offset) = self.legacy_null_data_offset(memory, address, 1) {
             return Ok(self.legacy_null_data.as_ref().unwrap()[offset]);
         }
-        memory.read_u8(self.aliased_data_address(memory, address, 1))
+        memory.read_u8(self.aliased_read_address(memory, address, 1))
     }
 
     fn write_data_byte(
@@ -1088,7 +1122,7 @@ impl ArmCpu {
             let data = self.legacy_null_data.as_ref().unwrap();
             return Ok(u16::from_le_bytes([data[offset], data[offset + 1]]));
         }
-        memory.read_u16(self.aliased_data_address(memory, address, 2))
+        memory.read_u16(self.aliased_read_address(memory, address, 2))
     }
 
     fn write_data_halfword(
@@ -1112,7 +1146,7 @@ impl ArmCpu {
                 data[offset..offset + 4].try_into().unwrap(),
             ));
         }
-        memory.read_u32(self.aliased_data_address(memory, address, 4))
+        memory.read_u32(self.aliased_read_address(memory, address, 4))
     }
 
     fn write_data_word(
@@ -1127,6 +1161,40 @@ impl ArmCpu {
             return Ok(());
         }
         memory.write_u32(self.aliased_data_address(memory, address, 4), value)
+    }
+
+    fn aliased_read_address(
+        &self,
+        memory: &GuestMemory,
+        address: GuestAddr,
+        len: usize,
+    ) -> GuestAddr {
+        let translated = self.aliased_data_address(memory, address, len);
+        if translated != address {
+            return translated;
+        }
+        let Some(alias) = self.read_only_data_alias else {
+            return address;
+        };
+        if memory.is_mapped(address, len) {
+            return address;
+        }
+        let start = u64::from(address.0);
+        let Some(end) = start.checked_add(len as u64) else {
+            return address;
+        };
+        let alias_start = u64::from(alias.source.0);
+        let alias_end = alias_start + alias.len as u64;
+        if start >= alias_start && end <= alias_end {
+            GuestAddr(
+                alias
+                    .target
+                    .0
+                    .wrapping_add(u32::try_from(start - alias_start).unwrap()),
+            )
+        } else {
+            address
+        }
     }
 
     fn aliased_data_address(
