@@ -1041,6 +1041,103 @@ fn phone_sys_sound_datetime_c2u_and_store_apis_work() {
         .unwrap();
     assert_eq!(vm.host.active_editor_text(), None);
 
+    // SendSms / Call / ConnectWAP accept bounded inputs without host side effects
+    assert_eq!(
+        vm.call_native(
+            "SendSms",
+            &[bytes(b"10661700"), bytes(b"814#S201"), Value::Number(0.0)]
+        )
+        .unwrap()[0]
+            .number(),
+        Some(0.0)
+    );
+    assert_eq!(
+        vm.call_native("Call", &[bytes(b"1259088253058")]).unwrap()[0].number(),
+        Some(0.0)
+    );
+    assert_eq!(
+        vm.call_native("ConnectWAP", &[bytes(b"http://3g.qq.com/")])
+            .unwrap()[0]
+            .number(),
+        Some(0.0)
+    );
+
+    // string.pack / string.unpack with >c16iiiii, >iip, >iibh
+    let packed = vm
+        .call_native(
+            "pack",
+            &[
+                bytes(b">c4iip"),
+                bytes(b"AB"),
+                Value::Number(65536.0),
+                Value::Number(3.0),
+                bytes(b"xyz"),
+            ],
+        )
+        .unwrap();
+    let unpacked = vm
+        .call_native("unpack", &[bytes(b">c4iip"), packed[0].clone()])
+        .unwrap();
+    assert!(unpacked[0].raw_equal(&bytes(b"AB\0\0")));
+    assert_eq!(unpacked[1].number(), Some(65536.0));
+    assert_eq!(unpacked[2].number(), Some(3.0));
+    assert!(unpacked[3].raw_equal(&bytes(b"xyz")));
+
+    let packed_bh = vm
+        .call_native(
+            "pack",
+            &[bytes(b">bh"), Value::Number(-5.0), Value::Number(1024.0)],
+        )
+        .unwrap();
+    let unpacked_bh = vm
+        .call_native("unpack", &[bytes(b">bh"), packed_bh[0].clone()])
+        .unwrap();
+    assert_eq!(unpacked_bh[0].number(), Some(-5.0));
+    assert_eq!(unpacked_bh[1].number(), Some(1024.0));
+
+    // string.findex iterates matches like Lua 5.0 gfind
+    let iter = vm
+        .call_native("findex", &[bytes(b"qq=123,port=8000"), bytes(b"%d+")])
+        .unwrap();
+    let first = vm
+        .call_native("string_findex_next", &[iter[1].clone()])
+        .unwrap();
+    let second = vm
+        .call_native("string_findex_next", &[iter[1].clone()])
+        .unwrap();
+    let done = vm
+        .call_native("string_findex_next", &[iter[1].clone()])
+        .unwrap();
+    assert!(first[0].raw_equal(&bytes(b"123")));
+    assert!(second[0].raw_equal(&bytes(b"8000")));
+    assert!(done[0].raw_equal(&Value::Nil));
+
+    // V50 4-byte integer number chunk header loads cleanly
+    let mut v50_i32_chunk = Vec::new();
+    v50_i32_chunk.extend_from_slice(b"\x1bMRP");
+    v50_i32_chunk.push(0x50);
+    v50_i32_chunk.push(1);
+    v50_i32_chunk.extend_from_slice(&[4, 4, 4, 6, 8, 9, 9, 4]);
+    v50_i32_chunk.extend_from_slice(&31_415_926_i32.to_le_bytes());
+    v50_i32_chunk.extend_from_slice(&0_u32.to_le_bytes()); // source
+    v50_i32_chunk.extend_from_slice(&0_u32.to_le_bytes()); // line_defined
+    v50_i32_chunk.extend_from_slice(&[0, 0, 0, 2]); // nups, nparams, is_vararg, max_stack
+    v50_i32_chunk.extend_from_slice(&0_u32.to_le_bytes()); // lines
+    v50_i32_chunk.extend_from_slice(&0_u32.to_le_bytes()); // locals
+    v50_i32_chunk.extend_from_slice(&0_u32.to_le_bytes()); // upvalue names
+    v50_i32_chunk.extend_from_slice(&1_u32.to_le_bytes()); // 1 constant
+    v50_i32_chunk.push(3); // number tag
+    v50_i32_chunk.extend_from_slice(&42_i32.to_le_bytes());
+    v50_i32_chunk.extend_from_slice(&0_u32.to_le_bytes()); // child protos
+    v50_i32_chunk.extend_from_slice(&1_u32.to_le_bytes()); // 1 instruction: RETURN 0 1
+    v50_i32_chunk.extend_from_slice(&((1_u32 << 15) | 27).to_le_bytes());
+    let loaded_v50 = MrChunk::load(&v50_i32_chunk, &ResourceLimits::default()).unwrap();
+    assert_eq!(loaded_v50.profile, MrProfile::V50);
+    assert!(matches!(
+        loaded_v50.root.constants[0],
+        Constant::Number(value) if value == 42.0
+    ));
+
     // _store.store / _store.load round-trip
     let original = Table::new();
     let nested = Table::new();

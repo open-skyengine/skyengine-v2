@@ -178,6 +178,80 @@ pub(super) fn string_find(args: &[Value]) -> Result<Vec<Value>> {
         .unwrap_or_else(|| vec![Value::Nil]))
 }
 
+pub(super) fn string_findex(args: &[Value]) -> Result<Vec<Value>> {
+    let haystack = value_bytes(args.first())?;
+    let pattern = value_bytes(args.get(1))?;
+    let state = Table::new();
+    {
+        let mut values = state.borrow_mut();
+        values.set(bytes(b"s"), Value::Bytes(haystack));
+        values.set(bytes(b"p"), Value::Bytes(pattern));
+        values.set(bytes(b"pos"), Value::Number(0.0));
+    }
+    Ok(vec![
+        Value::Native("string_findex_next"),
+        Value::Table(state),
+        Value::Nil,
+    ])
+}
+
+pub(super) fn string_findex_next(args: &[Value]) -> Result<Vec<Value>> {
+    let state = table(args.first())?;
+    let haystack = state
+        .borrow()
+        .get(&bytes(b"s"))
+        .bytes()
+        .unwrap_or_else(|| Arc::from(&b""[..]));
+    let pattern = state
+        .borrow()
+        .get(&bytes(b"p"))
+        .bytes()
+        .unwrap_or_else(|| Arc::from(&b""[..]));
+    let pos = state
+        .borrow()
+        .get(&bytes(b"pos"))
+        .number()
+        .map(|value| value.max(0.0) as usize)
+        .unwrap_or(0);
+    if pos >= haystack.len() || pattern.is_empty() {
+        return Ok(vec![Value::Nil]);
+    }
+    let matched = match pattern.as_ref() {
+        b"%d+" => find_class_run(&haystack, pos, u8::is_ascii_digit),
+        b"%a+" => find_class_run(&haystack, pos, u8::is_ascii_alphabetic),
+        b"%w+" => find_class_run(&haystack, pos, u8::is_ascii_alphanumeric),
+        b"%s+" => find_class_run(&haystack, pos, u8::is_ascii_whitespace),
+        literal => haystack[pos..]
+            .windows(literal.len())
+            .position(|window| window == literal)
+            .map(|offset| (pos + offset, pos + offset + literal.len())),
+    };
+    let Some((start, end)) = matched else {
+        state
+            .borrow_mut()
+            .set(bytes(b"pos"), Value::Number(haystack.len() as f64));
+        return Ok(vec![Value::Nil]);
+    };
+    state
+        .borrow_mut()
+        .set(bytes(b"pos"), Value::Number(end as f64));
+    Ok(vec![Value::Bytes(Arc::from(&haystack[start..end]))])
+}
+
+fn find_class_run(
+    haystack: &[u8],
+    start: usize,
+    predicate: fn(&u8) -> bool,
+) -> Option<(usize, usize)> {
+    let offset = haystack[start..].iter().position(predicate)?;
+    let begin = start + offset;
+    let mut end = begin + 1;
+    while end < haystack.len() && predicate(&haystack[end]) {
+        end += 1;
+    }
+    Some((begin, end))
+}
+
 pub(super) fn string_format(args: &[Value]) -> Result<Vec<Value>> {
     let format = value_bytes(args.first())?;
     let mut output = Vec::new();
@@ -246,12 +320,28 @@ pub(super) fn string_pack(args: &[Value]) -> Result<Vec<Value>> {
     let mut output = Vec::new();
     let mut values = args.iter().skip(1);
     let mut little_endian = true;
-    for specifier in format.iter().copied() {
+    let mut index = 0;
+    while index < format.len() {
+        let specifier = format[index];
+        index += 1;
         match specifier {
-            b'<' => little_endian = true,
+            b'<' | b'=' => little_endian = true,
             b'>' => little_endian = false,
             b' ' => {}
-            b'i' | b'I' => {
+            b'b' | b'B' => {
+                let value = integer_number(values.next().unwrap_or(&Value::Nil))? as u8;
+                output.push(value);
+            }
+            b'h' | b'H' => {
+                let value = integer_number(values.next().unwrap_or(&Value::Nil))? as u16;
+                let encoded = if little_endian {
+                    value.to_le_bytes()
+                } else {
+                    value.to_be_bytes()
+                };
+                output.extend_from_slice(&encoded);
+            }
+            b'i' | b'I' | b'l' | b'L' => {
                 let value = integer_number(values.next().unwrap_or(&Value::Nil))? as u32;
                 let encoded = if little_endian {
                     value.to_le_bytes()
@@ -259,6 +349,25 @@ pub(super) fn string_pack(args: &[Value]) -> Result<Vec<Value>> {
                     value.to_be_bytes()
                 };
                 output.extend_from_slice(&encoded);
+            }
+            b'c' => {
+                let count = parse_pack_count(&format, &mut index).unwrap_or(1);
+                let raw = values
+                    .next()
+                    .and_then(Value::bytes)
+                    .unwrap_or_else(|| Arc::from(&b""[..]));
+                let copy_len = raw.len().min(count);
+                output.extend_from_slice(&raw[..copy_len]);
+                if copy_len < count {
+                    output.resize(output.len() + (count - copy_len), 0);
+                }
+            }
+            b'p' | b'A' => {
+                let raw = values
+                    .next()
+                    .and_then(Value::bytes)
+                    .unwrap_or_else(|| Arc::from(&b""[..]));
+                output.extend_from_slice(&raw);
             }
             other => {
                 return Err(crate::Error::MrFault(format!(
@@ -280,12 +389,55 @@ pub(super) fn string_unpack(args: &[Value]) -> Result<Vec<Value>> {
     };
     let mut output = Vec::new();
     let mut little_endian = true;
-    for specifier in format.iter().copied() {
+    let mut index = 0;
+    while index < format.len() {
+        let specifier = format[index];
+        index += 1;
         match specifier {
-            b'<' => little_endian = true,
+            b'<' | b'=' => little_endian = true,
             b'>' => little_endian = false,
             b' ' => {}
-            b'i' | b'I' => {
+            b'b' | b'B' => {
+                let byte = *input.get(offset).ok_or_else(|| {
+                    crate::Error::MrFault(format!(
+                        "string.unpack needs 1 byte at offset {offset}, input has {}",
+                        input.len()
+                    ))
+                })?;
+                offset += 1;
+                output.push(Value::Number(if specifier == b'b' {
+                    f64::from(byte as i8)
+                } else {
+                    f64::from(byte)
+                }));
+            }
+            b'h' | b'H' => {
+                let end = offset
+                    .checked_add(2)
+                    .ok_or_else(|| crate::Error::MrFault("string.unpack offset overflow".into()))?;
+                let raw: [u8; 2] = input
+                    .get(offset..end)
+                    .ok_or_else(|| {
+                        crate::Error::MrFault(format!(
+                            "string.unpack needs 2 bytes at offset {offset}, input has {}",
+                            input.len()
+                        ))
+                    })?
+                    .try_into()
+                    .expect("checked two-byte field");
+                let value = if little_endian {
+                    u16::from_le_bytes(raw)
+                } else {
+                    u16::from_be_bytes(raw)
+                };
+                output.push(Value::Number(if specifier == b'h' {
+                    f64::from(value as i16)
+                } else {
+                    f64::from(value)
+                }));
+                offset = end;
+            }
+            b'i' | b'I' | b'l' | b'L' => {
                 let end = offset
                     .checked_add(4)
                     .ok_or_else(|| crate::Error::MrFault("string.unpack offset overflow".into()))?;
@@ -304,12 +456,31 @@ pub(super) fn string_unpack(args: &[Value]) -> Result<Vec<Value>> {
                 } else {
                     u32::from_be_bytes(raw)
                 };
-                output.push(Value::Number(if specifier == b'i' {
+                output.push(Value::Number(if matches!(specifier, b'i' | b'l') {
                     f64::from(value as i32)
                 } else {
                     f64::from(value)
                 }));
                 offset = end;
+            }
+            b'c' => {
+                let count = parse_pack_count(&format, &mut index).unwrap_or(1);
+                let end = offset
+                    .checked_add(count)
+                    .ok_or_else(|| crate::Error::MrFault("string.unpack offset overflow".into()))?;
+                let slice = input.get(offset..end).ok_or_else(|| {
+                    crate::Error::MrFault(format!(
+                        "string.unpack needs {count} bytes at offset {offset}, input has {}",
+                        input.len()
+                    ))
+                })?;
+                output.push(Value::Bytes(Arc::from(slice)));
+                offset = end;
+            }
+            b'p' | b'A' => {
+                let slice = input.get(offset..).unwrap_or_default();
+                output.push(Value::Bytes(Arc::from(slice)));
+                offset = input.len();
             }
             other => {
                 return Err(crate::Error::MrFault(format!(
@@ -320,6 +491,19 @@ pub(super) fn string_unpack(args: &[Value]) -> Result<Vec<Value>> {
         }
     }
     Ok(output)
+}
+
+fn parse_pack_count(format: &[u8], index: &mut usize) -> Option<usize> {
+    let start = *index;
+    while *index < format.len() && format[*index].is_ascii_digit() {
+        *index += 1;
+    }
+    if *index == start {
+        return None;
+    }
+    std::str::from_utf8(&format[start..*index])
+        .ok()
+        .and_then(|digits| digits.parse().ok())
 }
 
 pub(super) fn table_insert(args: &[Value]) -> Result<Vec<Value>> {

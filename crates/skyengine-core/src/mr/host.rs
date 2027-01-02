@@ -273,6 +273,23 @@ impl MrHost {
                 self.audio.stop_sound()?;
                 Ok(vec![Value::Number(0.0)])
             }
+            "SendSms" => {
+                let number = args.first().and_then(Value::bytes).unwrap_or_default();
+                let message = args.get(1).and_then(Value::bytes).unwrap_or_default();
+                let accepted =
+                    !number.is_empty() && !message.is_empty() && message.len() <= 64 * 1024;
+                Ok(vec![Value::Number(if accepted { 0.0 } else { -1.0 })])
+            }
+            "Call" => {
+                let number = args.first().and_then(Value::bytes).unwrap_or_default();
+                let accepted = !number.is_empty() && number.len() <= 64;
+                Ok(vec![Value::Number(if accepted { 0.0 } else { -1.0 })])
+            }
+            "ConnectWAP" => {
+                let url = args.first().and_then(Value::bytes).unwrap_or_default();
+                let accepted = !url.is_empty() && url.len() <= 4096;
+                Ok(vec![Value::Number(if accepted { 0.0 } else { -1.0 })])
+            }
             "gui_e_create" => self.gui_e_create(args),
             "gui_e_gettext" => self.gui_e_gettext(args),
             "gui_e_release" => self.gui_e_release(args),
@@ -330,6 +347,10 @@ impl MrHost {
                 self.bitmap_show(args)?;
                 Ok(Vec::new())
             }
+            "_bmpShowEx" => {
+                self.bitmap_show_ex(args)?;
+                Ok(Vec::new())
+            }
             "SpriteSet" => {
                 let id = integer(args.first())?;
                 let frame_height = positive_usize(args.get(1), "sprite frame height")?;
@@ -367,6 +388,20 @@ impl MrHost {
                 let y = integer(args.get(2))?;
                 let color = color(args, 3)?;
                 let unicode = args.get(6).is_some_and(Value::truthy);
+                self.draw_text(&text, x, y, color, unicode);
+                Ok(Vec::new())
+            }
+            "_drawTextEx" => {
+                let text = value_bytes(args.first())?;
+                let x = integer(args.get(1))?;
+                let y = integer(args.get(2))?;
+                let color = color(args, 7)?;
+                let flag = args
+                    .get(10)
+                    .map(|value| integer(Some(value)))
+                    .transpose()?
+                    .unwrap_or(0);
+                let unicode = flag & 2 != 0;
                 self.draw_text(&text, x, y, color, unicode);
                 Ok(Vec::new())
             }
@@ -1010,6 +1045,39 @@ impl MrHost {
                 source_y: 0,
                 width: bitmap.width,
                 height: bitmap.height,
+                destination_x: x,
+                destination_y: y,
+                transparent_color: None,
+            },
+        );
+        Ok(())
+    }
+
+    fn bitmap_show_ex(&mut self, args: &[Value]) -> Result<()> {
+        let Some(Value::Number(id)) = args.first() else {
+            return Ok(());
+        };
+        let id = *id as i32;
+        let Some(bitmap) = self.bitmaps.get(&id) else {
+            return Ok(());
+        };
+        let x = integer(args.get(1))?;
+        let y = integer(args.get(2))?;
+        let width = nonnegative_usize(args.get(4), "bitmap width")?.min(bitmap.width);
+        let height = nonnegative_usize(args.get(5), "bitmap height")?.min(bitmap.height);
+        let source_x = nonnegative_usize(args.get(7), "bitmap source x")?;
+        let source_y = nonnegative_usize(args.get(8), "bitmap source y")?;
+        if source_x >= bitmap.width || source_y >= bitmap.height {
+            return Ok(());
+        }
+        blit(
+            &mut self.framebuffer,
+            bitmap,
+            BlitRegion {
+                source_x,
+                source_y,
+                width: width.min(bitmap.width - source_x),
+                height: height.min(bitmap.height - source_y),
                 destination_x: x,
                 destination_y: y,
                 transparent_color: None,

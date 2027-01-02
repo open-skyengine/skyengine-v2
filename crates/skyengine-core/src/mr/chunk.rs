@@ -86,28 +86,51 @@ impl MrChunk {
             }
         };
 
-        if profile == MrProfile::V50 {
-            let expected = [4_u8, 4, 4, 6, 8, 9, 9, 8];
-            let header_size_count = expected.len();
-            for (actual, field_size) in reader.take(header_size_count)?.iter().zip(expected) {
-                if *actual != field_size {
-                    return Err(Error::mr_load(
-                        reader.offset().saturating_sub(header_size_count),
-                        "unsupported v0x50 field sizes",
-                    ));
+        let number_encoding = match profile {
+            MrProfile::V50 => {
+                let sizes = reader.take(8)?;
+                match sizes {
+                    [4, 4, 4, 6, 8, 9, 9, 8] => {
+                        let test_number = reader.f64()?;
+                        if (test_number - 3.141_592_653_589_793_4e8_f64).abs() > 0.5 {
+                            return Err(Error::mr_load(
+                                reader.offset().saturating_sub(8),
+                                "unsupported number representation",
+                            ));
+                        }
+                        NumberEncoding::F64
+                    }
+                    [4, 4, 4, 6, 8, 9, 9, 4] => {
+                        let test_number = reader.i32()?;
+                        if test_number != 31_415_926 {
+                            return Err(Error::mr_load(
+                                reader.offset().saturating_sub(4),
+                                "unsupported integer number representation",
+                            ));
+                        }
+                        NumberEncoding::I32
+                    }
+                    _ => {
+                        return Err(Error::mr_load(
+                            reader.offset().saturating_sub(8),
+                            "unsupported v0x50 field sizes",
+                        ));
+                    }
                 }
             }
-            let test_number = reader.f64()?;
-            if (test_number - 3.141_592_653_589_793_4e8_f64).abs() > 0.5 {
-                return Err(Error::mr_load(
-                    reader.offset().saturating_sub(8),
-                    "unsupported number representation",
-                ));
-            }
-        }
+            MrProfile::V80 => NumberEncoding::I32,
+        };
 
         let mut budget = LoadBudget::default();
-        let root = load_prototype(&mut reader, limits, &mut budget, profile, 0, None)?;
+        let root = load_prototype(
+            &mut reader,
+            limits,
+            &mut budget,
+            profile,
+            number_encoding,
+            0,
+            None,
+        )?;
         if reader.offset() != bytes.len() {
             return Err(Error::mr_load(
                 reader.offset(),
@@ -125,6 +148,12 @@ impl MrChunk {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NumberEncoding {
+    F64,
+    I32,
+}
+
 #[derive(Default)]
 struct LoadBudget {
     prototypes: usize,
@@ -136,6 +165,7 @@ fn load_prototype(
     limits: &ResourceLimits,
     budget: &mut LoadBudget,
     profile: MrProfile,
+    number_encoding: NumberEncoding,
     depth: usize,
     parent_source: Option<Arc<[u8]>>,
 ) -> Result<Arc<Prototype>> {
@@ -209,9 +239,9 @@ fn load_prototype(
         let tag_offset = reader.offset();
         let value = match reader.byte()? {
             0 => Constant::Nil,
-            3 => Constant::Number(match profile {
-                MrProfile::V50 => reader.f64()?,
-                MrProfile::V80 => f64::from(reader.i32()?),
+            3 => Constant::Number(match number_encoding {
+                NumberEncoding::F64 => reader.f64()?,
+                NumberEncoding::I32 => f64::from(reader.i32()?),
             }),
             4 => Constant::Bytes(reader.string(limits)?.ok_or_else(|| {
                 Error::mr_load(tag_offset, "string constant has a null string record")
@@ -234,6 +264,7 @@ fn load_prototype(
             limits,
             budget,
             profile,
+            number_encoding,
             depth + 1,
             source.clone(),
         )?);

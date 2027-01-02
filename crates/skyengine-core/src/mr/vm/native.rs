@@ -30,6 +30,7 @@ impl MrVm {
             "_platEx",
             "BitmapLoad",
             "BitmapShow",
+            "_bmpShowEx",
             "SpriteSet",
             "SpriteDraw",
             "DrawRect",
@@ -39,6 +40,7 @@ impl MrVm {
             "_drawLine",
             "DrawText",
             "_drawText",
+            "_drawTextEx",
             "DispUpEx",
             "_dispUp",
             "TestCom",
@@ -58,6 +60,9 @@ impl MrVm {
             "SoundSet",
             "SoundPlay",
             "SoundStop",
+            "SendSms",
+            "Call",
+            "ConnectWAP",
             "GetDatetime",
             "c2u",
             "charToUnicode",
@@ -80,8 +85,8 @@ impl MrVm {
 
         let string = Table::new();
         for name in [
-            "byte", "char", "len", "clen", "cstr", "sub", "subV", "find", "format", "rep", "lower",
-            "upper", "pack", "unpack", "new", "update",
+            "byte", "char", "len", "clen", "cstr", "sub", "subV", "find", "findex", "format",
+            "rep", "lower", "upper", "pack", "unpack", "new", "update",
         ] {
             string
                 .borrow_mut()
@@ -289,6 +294,8 @@ impl MrVm {
             "sub" => string_sub(args),
             "subV" => string_sub_value(args),
             "find" => string_find(args),
+            "findex" => string_findex(args),
+            "string_findex_next" => string_findex_next(args),
             "format" => string_format(args),
             "rep" => string_rep(args),
             "lower" => string_case(args, false),

@@ -4,16 +4,13 @@ import { SkyEngineE2e, SkyEngineWorkspace, type PpmImage } from "../engine-e2e.j
 
 /** 顶部蓝色标题栏（含白色“QQ用户登录”字迹）+ 浅蓝底色 + 白色 QQ 密码输入框。 */
 function isLoginScreenVisible(screen: PpmImage): boolean {
-  // 顶部蓝色标题栏
   const [tr, tg, tb] = screen.pixel(180, 16);
   if (tr > 20 || tg < 90 || tg > 130 || tb < 230) return false;
 
-  // 主体浅蓝底色与白色输入框
   const [br, bg, bb] = screen.pixel(12, 140);
   if (br < 210 || bg < 230 || bb < 240) return false;
   if (screen.pixel(120, 185).toString() !== "248,252,248") return false;
 
-  // 标题栏文字区域（x=33..115, y=9..25）应渲染出白色“QQ用户登录”字迹
   for (let x = 33; x < 115; x += 2) {
     for (let y = 9; y < 25; y += 2) {
       if (screen.pixel(x, y).toString() === "248,252,248") {
@@ -49,7 +46,7 @@ describe("QQDSM 2007", () => {
     ws = undefined;
   });
 
-  it("正常启动登录界面、通过 gui.e_create 输入号码并切换菜单与 QQ 乐园无崩溃", async () => {
+  it("状态机遍历登录页控件、帮助子项、QQ 乐园 7 个分类及选项并正常退出", async () => {
     ws = await SkyEngineWorkspace.create();
     const mrp = ws.path("mythroad/QQDSM2007.mrp");
     await copyFile("test/fixtures/qqdsm2007.mrp", mrp);
@@ -71,7 +68,7 @@ describe("QQDSM 2007", () => {
     const dataDir = await stat(ws.path("mythroad/qqdsm"));
     expect(dataDir.isDirectory()).toBe(true);
 
-    // 在 QQ 号码框按确认键打开 gui.e_create 编辑器并粘贴号码
+    // 1. 登录页控件全遍历：QQ 号码编辑、QQ 密码编辑（取消）、记住密码、隐身登录、空密码登录弹窗
     await engine.key("ENTER", { waitForDraw: false });
     await engine.paste("123456");
     await engine.waitForScreen(hasQqNumberInInputBox, {
@@ -80,14 +77,56 @@ describe("QQDSM 2007", () => {
       intervalMs: 100,
     });
 
-    // 打开左软键菜单 -> 帮助 -> 返回 -> 进入“QQ乐园”（触发 BitmapLoad(id, "*", ...) 卸载登录页位图）
+    await engine.key("DOWN"); // QQ 密码
+    await engine.key("ENTER", { waitForDraw: false }); // 打开密码编辑器
+    await engine.key("SOFTRIGHT"); // 取消密码编辑回到登录页
+    await engine.key("DOWN"); // 记住密码
+    await engine.key("ENTER"); // 勾选
+    await engine.key("DOWN"); // 隐身登录
+    await engine.key("ENTER"); // 勾选
+    await engine.key("SOFTRIGHT"); // 登录 -> “密码错误”提示框
+    await engine.key("SOFTRIGHT"); // 关闭提示框回到登录页
+
+    // 2. 菜单 -> 帮助 -> 全部 3 个子项（操作说明、资费说明、关于）
+    await engine.key("SOFTLEFT"); // 打开主菜单（登录 / QQ乐园 / 帮助 / 退出）
+    await engine.key("DOWN");
+    await engine.key("DOWN");
+    await engine.key("ENTER"); // 进入“帮助”
+    for (let i = 0; i < 3; i++) {
+      if (i > 0) await engine.key("DOWN");
+      await engine.key("ENTER"); // 打开当前帮助项
+      await engine.key("SOFTRIGHT"); // 返回帮助列表
+    }
+    await engine.key("SOFTRIGHT"); // 返回主菜单
+
+    // 3. 菜单 -> QQ 乐园（加载 V50 i32 格式的 menu.mr）-> 遍历全部 7 个分类（m_*.mr）
+    await engine.key("UP"); // 焦点移至“QQ乐园”
+    await engine.key("SOFTLEFT"); // 进入 QQ 乐园主菜单
+    for (let i = 0; i < 7; i++) {
+      if (i > 0) await engine.key("DOWN");
+      await engine.key("SOFTLEFT"); // 进入分类（图铃下载/QQ游戏/聊天交友/网上冲浪/语音互动/非常男女/新闻体育）
+      await engine.key("SOFTRIGHT"); // 分类页右软键“选项”（首项为“返回”）
+      await engine.key("SOFTLEFT"); // 选择“返回”回到 QQ 乐园主菜单
+    }
+
+    // 4. 在 QQ 乐园主菜单打开“选项”（返回 / 更新版本 / 返回手机QQ / 帮助）-> “返回”回到登录页
+    await engine.key("SOFTRIGHT"); // 打开“选项”
+    await engine.key("DOWN");
+    await engine.key("DOWN"); // 焦点移至“返回手机QQ”
+    await engine.key("SOFTLEFT"); // 返回 QQ 登录页
+    await engine.waitForScreen(isLoginScreenVisible, {
+      name: "qqdsm2007-back-to-login",
+      timeoutMs: 5_000,
+      intervalMs: 100,
+    });
+
+    // 5. 从主菜单选择“退出”并确认进程正常退出
     await engine.key("SOFTLEFT");
     await engine.key("DOWN");
     await engine.key("DOWN");
-    await engine.key("ENTER"); // 帮助
-    await engine.key("SOFTRIGHT"); // 退出帮助回到菜单
-    await engine.key("UP");
-    await engine.key("ENTER"); // QQ乐园
+    await engine.key("DOWN"); // 退出
+    await engine.key("SOFTLEFT", { waitForDraw: false });
+    expect(await engine.waitForExit(5_000)).toBe(true);
 
     await engine.stop();
     const stderr = await readFile(engine.stderrPath, "utf8");
