@@ -13,7 +13,7 @@ use encoding_rs::GBK;
 
 use crate::{
     DnsMapping, Framebuffer, Package, PlatformAudio, PlatformDisplay, ResourceLimits, Result,
-    VIRTUAL_IMEI, VIRTUAL_IMSI,
+    SoundType, VIRTUAL_IMEI, VIRTUAL_IMSI,
     arm::{
         ExtLifecycleRequest, ExtRuntime, GuestAddr, NativeExtensionProfile, NativeServices,
         START_FILE_PARAMETER_LEN,
@@ -106,6 +106,7 @@ pub(crate) struct MrHost {
     device_date: crate::DeviceDate,
     device_clock_origin: Instant,
     bitmaps: BTreeMap<i32, Bitmap>,
+    sounds: BTreeMap<i32, (SoundType, Vec<u8>)>,
     directory_searches: BTreeMap<i32, DirectorySearch>,
     next_directory_handle: i32,
     native_files: BTreeMap<i32, NativeFile>,
@@ -159,6 +160,7 @@ impl MrHost {
             device_date: config.device_date,
             device_clock_origin: Instant::now(),
             bitmaps: BTreeMap::new(),
+            sounds: BTreeMap::new(),
             directory_searches: BTreeMap::new(),
             next_directory_handle: 1,
             native_files: BTreeMap::new(),
@@ -197,26 +199,91 @@ impl MrHost {
                     );
                     values.set(bytes(b"IMEI"), bytes(VIRTUAL_IMEI));
                     values.set(bytes(b"IMSI"), bytes(VIRTUAL_IMSI));
+                    values.set(bytes(b"hsman"), bytes(b"SkyEng"));
+                    values.set(bytes(b"hstype"), bytes(b"SE-V2"));
+                    values.set(
+                        bytes(b"vmver"),
+                        Value::Number(f64::from(BASELINE_VM_VERSION)),
+                    );
+                    values.set(bytes(b"hsver"), Value::Number(101_040_000.0));
                 }
                 Ok(vec![Value::Table(info)])
+            }
+            "sys_get_file_info" => {
+                let name = value_bytes(args.first())?;
+                let info = self.package_services().file_info(&name)?;
+                Ok(vec![Value::Number(f64::from(info))])
+            }
+            "sys_get_file_len" => {
+                let name = value_bytes(args.first())?;
+                let len = self
+                    .package_services()
+                    .file_len(&name)?
+                    .and_then(|len| u32::try_from(len).ok())
+                    .map(f64::from)
+                    .unwrap_or(-1.0);
+                Ok(vec![Value::Number(len)])
+            }
+            "sys_mk_dir" => {
+                let name = value_bytes(args.first())?;
+                let result = self.package_services().create_dir(&name)?;
+                Ok(vec![Value::Number(f64::from(result))])
+            }
+            "phone_get_net_id" => Ok(vec![Value::Number(0.0)]),
+            "GetDatetime" => {
+                let now = self.device_date.advance(self.device_clock_origin.elapsed());
+                let table = Table::new();
+                {
+                    let mut values = table.borrow_mut();
+                    values.set(bytes(b"year"), Value::Number(f64::from(now.year)));
+                    values.set(bytes(b"month"), Value::Number(f64::from(now.month)));
+                    values.set(bytes(b"day"), Value::Number(f64::from(now.day)));
+                    values.set(bytes(b"hour"), Value::Number(f64::from(now.hour)));
+                    values.set(bytes(b"min"), Value::Number(f64::from(now.minute)));
+                    values.set(bytes(b"sec"), Value::Number(f64::from(now.second)));
+                }
+                Ok(vec![Value::Table(table)])
+            }
+            "c2u" | "charToUnicode" => {
+                let input = value_bytes(args.first())?;
+                let (decoded, _, _) = GBK.decode(&input);
+                let mut output = Vec::with_capacity(decoded.len().saturating_mul(2) + 2);
+                for code_unit in decoded.encode_utf16() {
+                    output.extend_from_slice(&code_unit.to_be_bytes());
+                }
+                output.extend_from_slice(&[0, 0]);
+                Ok(vec![Value::Bytes(output.into())])
+            }
+            "SoundSet" => self.sound_set(args),
+            "SoundPlay" => self.sound_play(args),
+            "SoundStop" => {
+                self.audio.stop_sound()?;
+                Ok(vec![Value::Number(0.0)])
             }
             "sys_find_start" => self.find_start(args),
             "sys_find_next" => self.find_next(args),
             "sys_find_stop" => self.find_stop(args),
             "GetSysInfo" => {
                 let table = Table::new();
-                table.borrow_mut().set(
-                    bytes(b"ScreenW"),
-                    Value::Number(f64::from(self.framebuffer.width())),
-                );
-                table.borrow_mut().set(
-                    bytes(b"ScreenH"),
-                    Value::Number(f64::from(self.framebuffer.height())),
-                );
-                table.borrow_mut().set(
-                    bytes(b"vmver"),
-                    Value::Number(f64::from(BASELINE_VM_VERSION)),
-                );
+                {
+                    let mut values = table.borrow_mut();
+                    values.set(
+                        bytes(b"ScreenW"),
+                        Value::Number(f64::from(self.framebuffer.width())),
+                    );
+                    values.set(
+                        bytes(b"ScreenH"),
+                        Value::Number(f64::from(self.framebuffer.height())),
+                    );
+                    values.set(bytes(b"EnglishWidth"), Value::Number(8.0));
+                    values.set(bytes(b"EnglishHigh"), Value::Number(16.0));
+                    values.set(bytes(b"ChineseWidth"), Value::Number(16.0));
+                    values.set(bytes(b"ChineseHigh"), Value::Number(16.0));
+                    values.set(
+                        bytes(b"vmver"),
+                        Value::Number(f64::from(BASELINE_VM_VERSION)),
+                    );
+                }
                 Ok(vec![Value::Table(table)])
             }
             "_platEx" => {
@@ -780,6 +847,7 @@ impl MrHost {
         self.previous_application = prepared.previous_application;
         self.package = prepared.package;
         self.bitmaps.clear();
+        self.sounds.clear();
         self.stop_audio();
         self.directory_searches.clear();
         self.next_directory_handle = 1;
@@ -795,6 +863,7 @@ impl MrHost {
     pub(crate) fn discard_failed_application_runtime(&mut self) {
         self.ext_runtime = None;
         self.bitmaps.clear();
+        self.sounds.clear();
         self.stop_audio();
         self.directory_searches.clear();
         self.next_directory_handle = 1;
@@ -1051,6 +1120,34 @@ impl MrHost {
         self.mr_timer_callback = None;
         self.mr_timer_pending = false;
         Ok(vec![Value::Number(0.0)])
+    }
+
+    fn sound_set(&mut self, args: &[Value]) -> Result<Vec<Value>> {
+        let id = integer(args.first())?;
+        let name = value_bytes(args.get(1))?;
+        let raw_type = u32::try_from(integer(args.get(2))?).map_err(|_| {
+            crate::Error::Platform("SoundSet sound type must be non-negative".into())
+        })?;
+        let sound_type = SoundType::from_mrp(raw_type).ok_or_else(|| {
+            crate::Error::Platform(format!("unsupported SoundSet type {raw_type}"))
+        })?;
+        let data = self.read_active_pack_resource(&name)?;
+        self.sounds.insert(id, (sound_type, data));
+        Ok(vec![Value::Number(0.0)])
+    }
+
+    fn sound_play(&mut self, args: &[Value]) -> Result<Vec<Value>> {
+        let id = integer(args.first())?;
+        let looped = match args.get(1) {
+            Some(Value::Boolean(flag)) => *flag,
+            Some(Value::Number(number)) => *number != 0.0,
+            _ => false,
+        };
+        let Some((sound_type, data)) = self.sounds.get(&id) else {
+            return Ok(vec![Value::Number(-1.0)]);
+        };
+        let succeeded = self.audio.play_sound(*sound_type, data, looped).is_ok();
+        Ok(vec![Value::Number(if succeeded { 0.0 } else { -1.0 })])
     }
 
     fn string_command(&mut self, args: &[Value]) -> Result<Vec<Value>> {

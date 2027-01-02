@@ -375,6 +375,154 @@ pub(super) fn table_concat(args: &[Value]) -> Result<Vec<Value>> {
     Ok(vec![Value::Bytes(output.into())])
 }
 
+const STORE_MAGIC: &[u8; 4] = b"MRST";
+const STORE_MAX_DEPTH: usize = 32;
+
+pub(super) fn store_serialize(args: &[Value]) -> Result<Vec<Value>> {
+    let target = table(args.first())?;
+    let mut output = STORE_MAGIC.to_vec();
+    encode_table(&target, &mut output, 0)?;
+    Ok(vec![Value::Bytes(output.into())])
+}
+
+pub(super) fn store_deserialize(args: &[Value]) -> Result<Vec<Value>> {
+    let target = match args.first() {
+        Some(Value::Table(target)) => target.clone(),
+        _ => Table::new(),
+    };
+    let Some(data) = args.get(1).and_then(Value::bytes) else {
+        return Ok(vec![Value::Table(target)]);
+    };
+    if data.len() < STORE_MAGIC.len() || &data[..STORE_MAGIC.len()] != STORE_MAGIC {
+        return Ok(vec![Value::Table(target)]);
+    }
+    let mut cursor = STORE_MAGIC.len();
+    if decode_table_into(&data, &mut cursor, &target, 0).is_err() {
+        return Ok(vec![Value::Table(target)]);
+    }
+    Ok(vec![Value::Table(target)])
+}
+
+fn encode_table(target: &TableRef, output: &mut Vec<u8>, depth: usize) -> Result<()> {
+    if depth >= STORE_MAX_DEPTH {
+        return Err(crate::Error::MrFault(
+            "_store.store nesting depth exceeded".into(),
+        ));
+    }
+    let mut entries = Vec::new();
+    let mut cursor = Value::Nil;
+    while let Some((key, value)) = target.borrow().next(&cursor) {
+        cursor = key.clone();
+        if matches!(
+            key,
+            Value::Boolean(_) | Value::Number(_) | Value::Bytes(_) | Value::Buffer(_)
+        ) && matches!(
+            value,
+            Value::Boolean(_)
+                | Value::Number(_)
+                | Value::Bytes(_)
+                | Value::Buffer(_)
+                | Value::Table(_)
+        ) {
+            entries.push((key, value));
+        }
+    }
+    output.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for (key, value) in entries {
+        encode_value(&key, output, depth + 1)?;
+        encode_value(&value, output, depth + 1)?;
+    }
+    Ok(())
+}
+
+fn encode_value(value: &Value, output: &mut Vec<u8>, depth: usize) -> Result<()> {
+    match value {
+        Value::Nil => output.push(0),
+        Value::Boolean(flag) => {
+            output.push(1);
+            output.push(u8::from(*flag));
+        }
+        Value::Number(number) => {
+            output.push(2);
+            output.extend_from_slice(&number.to_le_bytes());
+        }
+        Value::Bytes(raw) => {
+            output.push(3);
+            output.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+            output.extend_from_slice(raw);
+        }
+        Value::Buffer(raw) => {
+            let raw = raw.borrow();
+            output.push(3);
+            output.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+            output.extend_from_slice(&raw);
+        }
+        Value::Table(nested) => {
+            output.push(4);
+            encode_table(nested, output, depth)?;
+        }
+        Value::Closure(_) | Value::Native(_) => output.push(0),
+    }
+    Ok(())
+}
+
+fn decode_table_into(
+    data: &[u8],
+    cursor: &mut usize,
+    target: &TableRef,
+    depth: usize,
+) -> std::result::Result<(), ()> {
+    if depth >= STORE_MAX_DEPTH {
+        return Err(());
+    }
+    let count = read_u32(data, cursor)? as usize;
+    for _ in 0..count {
+        let key = decode_value(data, cursor, depth + 1)?;
+        let value = decode_value(data, cursor, depth + 1)?;
+        target.borrow_mut().set(key, value);
+    }
+    Ok(())
+}
+
+fn decode_value(data: &[u8], cursor: &mut usize, depth: usize) -> std::result::Result<Value, ()> {
+    let tag = *data.get(*cursor).ok_or(())?;
+    *cursor += 1;
+    match tag {
+        0 => Ok(Value::Nil),
+        1 => {
+            let flag = *data.get(*cursor).ok_or(())?;
+            *cursor += 1;
+            Ok(Value::Boolean(flag != 0))
+        }
+        2 => {
+            let slice = data.get(*cursor..*cursor + 8).ok_or(())?;
+            *cursor += 8;
+            Ok(Value::Number(f64::from_le_bytes(
+                slice.try_into().map_err(|_| ())?,
+            )))
+        }
+        3 => {
+            let len = read_u32(data, cursor)? as usize;
+            let end = cursor.checked_add(len).ok_or(())?;
+            let slice = data.get(*cursor..end).ok_or(())?;
+            *cursor = end;
+            Ok(Value::Bytes(Arc::from(slice)))
+        }
+        4 => {
+            let nested = Table::new();
+            decode_table_into(data, cursor, &nested, depth)?;
+            Ok(Value::Table(nested))
+        }
+        _ => Err(()),
+    }
+}
+
+fn read_u32(data: &[u8], cursor: &mut usize) -> std::result::Result<u32, ()> {
+    let slice = data.get(*cursor..*cursor + 4).ok_or(())?;
+    *cursor += 4;
+    Ok(u32::from_le_bytes(slice.try_into().map_err(|_| ())?))
+}
+
 pub(super) fn lua_index(value: Option<&Value>, len: usize, default: i64) -> Result<usize> {
     let index = value.map(integer_number).transpose()?.unwrap_or(default);
     let zero_based = if index > 0 {

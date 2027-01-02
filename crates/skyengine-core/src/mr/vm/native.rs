@@ -55,6 +55,12 @@ impl MrVm {
             "_exit",
             "TimerStart",
             "TimerStop",
+            "SoundSet",
+            "SoundPlay",
+            "SoundStop",
+            "GetDatetime",
+            "c2u",
+            "charToUnicode",
             "loadfile",
             "_num",
             "_str",
@@ -115,6 +121,11 @@ impl MrVm {
         for (name, native) in [
             ("rm", "file_remove"),
             ("getInfo", "sys_get_info"),
+            ("getFileInfo", "sys_get_file_info"),
+            ("getfileinfo", "sys_get_file_info"),
+            ("getFileLen", "sys_get_file_len"),
+            ("mkDir", "sys_mk_dir"),
+            ("datetime", "GetDatetime"),
             ("findstart", "sys_find_start"),
             ("findnext", "sys_find_next"),
             ("findstop", "sys_find_stop"),
@@ -128,6 +139,26 @@ impl MrVm {
         self.globals
             .borrow_mut()
             .set(bytes(b"sys"), Value::Table(sys));
+
+        let phone = Table::new();
+        phone
+            .borrow_mut()
+            .set(bytes(b"getNetID"), Value::Native("phone_get_net_id"));
+        self.globals
+            .borrow_mut()
+            .set(bytes(b"phone"), Value::Table(phone));
+
+        let store = Table::new();
+        store
+            .borrow_mut()
+            .set(bytes(b"store"), Value::Native("store_store"));
+        store
+            .borrow_mut()
+            .set(bytes(b"load"), Value::Native("store_load"));
+        self.globals
+            .borrow_mut()
+            .set(bytes(b"_store"), Value::Table(store));
+
         self.globals
             .borrow_mut()
             .set(bytes(b"socket"), Value::Table(self.host.socket_library()));
@@ -272,6 +303,8 @@ impl MrVm {
             "file_write" => self.file_write(args),
             "file_close" => self.file_close(args),
             "file_remove" => self.file_remove(args),
+            "store_store" => store_serialize(args),
+            "store_load" => store_deserialize(args),
             "LoadPack" => {
                 let name = args.first().and_then(Value::bytes);
                 if self.host.load_pack(name.as_deref())? && name.is_some() {

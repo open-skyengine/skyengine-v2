@@ -829,3 +829,197 @@ fn draw_text_disp_up_exit_and_plat_ex_1204_aliases_work() {
 
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn phone_sys_sound_datetime_c2u_and_store_apis_work() {
+    let root = lifecycle_test_root("mr-qqdsm-apis");
+    let mythroad = root.join("mythroad");
+    std::fs::create_dir_all(&mythroad).unwrap();
+    let app_path = mythroad.join("app.mrp");
+    write_lifecycle_test_package(&app_path, br#"ok = 1"#);
+    let limits = ResourceLimits::default();
+    let package = Arc::new(Package::open(&app_path, limits.clone()).unwrap());
+
+    let mut vm = MrVm::new(
+        package,
+        Framebuffer::new(240, 320).unwrap(),
+        Box::new(LifecycleTestDisplay),
+        Box::new(crate::SilentAudio),
+        MrHostConfig {
+            work_dir: root.clone(),
+            font: Arc::from(&[][..]),
+            memory_limit: 2 * 1024 * 1024,
+            dns_mappings: Vec::<crate::DnsMapping>::new().into(),
+            device_date: crate::DeviceDate::with_time_of_day(2027, 1, 2, 11, 18, 11).unwrap(),
+            wap_proxy_endpoint: None,
+        },
+        limits,
+    );
+
+    // phone.getNetID
+    let Value::Table(phone) = vm.global(b"phone") else {
+        panic!("phone global should be a table");
+    };
+    assert!(
+        phone
+            .borrow()
+            .get(&bytes(b"getNetID"))
+            .raw_equal(&Value::Native("phone_get_net_id"))
+    );
+    let net_id = vm.call_native("phone_get_net_id", &[]).unwrap();
+    assert_eq!(net_id[0].number(), Some(0.0));
+
+    // GetSysInfo includes font metrics
+    let Value::Table(sysinfo) = vm.call_native("GetSysInfo", &[]).unwrap().remove(0) else {
+        panic!("GetSysInfo should return a table");
+    };
+    assert_eq!(
+        sysinfo.borrow().get(&bytes(b"ScreenW")).number(),
+        Some(240.0)
+    );
+    assert_eq!(
+        sysinfo.borrow().get(&bytes(b"ScreenH")).number(),
+        Some(320.0)
+    );
+    assert_eq!(
+        sysinfo.borrow().get(&bytes(b"EnglishWidth")).number(),
+        Some(8.0)
+    );
+    assert_eq!(
+        sysinfo.borrow().get(&bytes(b"EnglishHigh")).number(),
+        Some(16.0)
+    );
+    assert_eq!(
+        sysinfo.borrow().get(&bytes(b"ChineseWidth")).number(),
+        Some(16.0)
+    );
+    assert_eq!(
+        sysinfo.borrow().get(&bytes(b"ChineseHigh")).number(),
+        Some(16.0)
+    );
+
+    // sys.getInfo includes hsman/hstype/vmver/hsver
+    let Value::Table(info) = vm.call_native("sys_get_info", &[]).unwrap().remove(0) else {
+        panic!("sys.getInfo should return a table");
+    };
+    assert!(
+        info.borrow()
+            .get(&bytes(b"hsman"))
+            .raw_equal(&bytes(b"SkyEng"))
+    );
+    assert!(
+        info.borrow()
+            .get(&bytes(b"hstype"))
+            .raw_equal(&bytes(b"SE-V2"))
+    );
+    assert_eq!(info.borrow().get(&bytes(b"vmver")).number(), Some(2000.0));
+    assert!(info.borrow().get(&bytes(b"hsver")).number().is_some());
+
+    // sys.getFileInfo, sys.mkDir, sys.getFileLen
+    assert_eq!(
+        vm.call_native("sys_get_file_info", &[bytes(b"qqdsm")])
+            .unwrap()[0]
+            .number(),
+        Some(8.0)
+    );
+    assert_eq!(
+        vm.call_native("sys_mk_dir", &[bytes(b"qqdsm")]).unwrap()[0].number(),
+        Some(0.0)
+    );
+    assert_eq!(
+        vm.call_native("sys_get_file_info", &[bytes(b"qqdsm")])
+            .unwrap()[0]
+            .number(),
+        Some(2.0)
+    );
+    std::fs::write(mythroad.join("qqdsm/data.bin"), b"12345").unwrap();
+    assert_eq!(
+        vm.call_native("sys_get_file_info", &[bytes(b"qqdsm/data.bin")])
+            .unwrap()[0]
+            .number(),
+        Some(1.0)
+    );
+    assert_eq!(
+        vm.call_native("sys_get_file_len", &[bytes(b"qqdsm/data.bin")])
+            .unwrap()[0]
+            .number(),
+        Some(5.0)
+    );
+
+    // GetDatetime / sys.datetime
+    let Value::Table(dt) = vm.call_native("GetDatetime", &[]).unwrap().remove(0) else {
+        panic!("GetDatetime should return a table");
+    };
+    assert_eq!(dt.borrow().get(&bytes(b"year")).number(), Some(2027.0));
+    assert_eq!(dt.borrow().get(&bytes(b"month")).number(), Some(1.0));
+    assert_eq!(dt.borrow().get(&bytes(b"day")).number(), Some(2.0));
+    assert_eq!(dt.borrow().get(&bytes(b"hour")).number(), Some(11.0));
+    assert_eq!(dt.borrow().get(&bytes(b"min")).number(), Some(18.0));
+
+    // c2u / charToUnicode (GBK -> NUL-terminated UTF-16BE)
+    let encoded = vm.call_native("c2u", &[bytes(b"A\xd6\xd0")]).unwrap();
+    assert!(encoded[0].raw_equal(&bytes(&[0x00, 0x41, 0x4e, 0x2d, 0x00, 0x00])));
+    let alias = vm.call_native("charToUnicode", &[bytes(b"A")]).unwrap();
+    assert!(alias[0].raw_equal(&bytes(&[0x00, 0x41, 0x00, 0x00])));
+
+    // SoundSet / SoundPlay / SoundStop
+    let sound_set = vm
+        .call_native(
+            "SoundSet",
+            &[Value::Number(1.0), bytes(b"start.mr"), Value::Number(0.0)],
+        )
+        .unwrap();
+    assert_eq!(sound_set[0].number(), Some(0.0));
+    let sound_play = vm
+        .call_native("SoundPlay", &[Value::Number(1.0), Value::Boolean(false)])
+        .unwrap();
+    assert_eq!(sound_play[0].number(), Some(0.0));
+    let sound_stop = vm.call_native("SoundStop", &[]).unwrap();
+    assert_eq!(sound_stop[0].number(), Some(0.0));
+
+    // _store.store / _store.load round-trip
+    let original = Table::new();
+    let nested = Table::new();
+    nested
+        .borrow_mut()
+        .set(bytes(b"flag"), Value::Boolean(true));
+    original.borrow_mut().set(bytes(b"num"), bytes(b"123456"));
+    original
+        .borrow_mut()
+        .set(bytes(b"port"), Value::Number(8000.0));
+    original
+        .borrow_mut()
+        .set(bytes(b"nested"), Value::Table(nested));
+    let stored = vm
+        .call_native("store_store", &[Value::Table(original)])
+        .unwrap();
+    let restored = Table::new();
+    let loaded = vm
+        .call_native(
+            "store_load",
+            &[Value::Table(restored.clone()), stored[0].clone()],
+        )
+        .unwrap();
+    assert!(loaded[0].raw_equal(&Value::Table(restored.clone())));
+    assert!(
+        restored
+            .borrow()
+            .get(&bytes(b"num"))
+            .raw_equal(&bytes(b"123456"))
+    );
+    assert_eq!(
+        restored.borrow().get(&bytes(b"port")).number(),
+        Some(8000.0)
+    );
+    let Value::Table(restored_nested) = restored.borrow().get(&bytes(b"nested")) else {
+        panic!("nested table should be restored");
+    };
+    assert!(
+        restored_nested
+            .borrow()
+            .get(&bytes(b"flag"))
+            .raw_equal(&Value::Boolean(true))
+    );
+
+    std::fs::remove_dir_all(root).unwrap();
+}
